@@ -220,16 +220,31 @@
     let page = 0;
     let replyPage = 0;
     let request = 0;
-    let unreadOnly = false;
+    let topicFilter = 'all';
+    const followingKey = 'pflegefokus-forum-following:' + user;
+    const following = new Set();
+    try {
+      const stored = JSON.parse(localStorage.getItem(followingKey) || '[]');
+      if (Array.isArray(stored)) {
+        for (const key of Object.keys(categories)) if (stored.includes(key)) following.add(key);
+      }
+    } catch {
+      // The forum still works if browser storage is unavailable.
+    }
     content.innerHTML = `<section class="forum-page">
       <div class="learning-hero forum-header">
-        <div><h2>Austausch</h2><p>Frag nach, teile Erfahrungen und lerne zusammen mit anderen Azubis.</p></div>
+        <h2>Forum</h2>
         <button type="button" class="btn forum-mail-entry" data-action="inbox">${studyMini('speech','mini-small')}<span>Mein Postfach</span>${badge('mail','ungelesene Nachrichten')}</button>
       </div>
       <div class="forum-workspace">
-        <nav class="forum-categories" aria-label="Forumsbereiche">${Object.entries(categories).map(([key,entry]) =>
-          `<button type="button" class="forum-category" data-category="${key}" aria-pressed="false">${studyMini(entry.icon,'mini-small')}
-            <strong>${entry.name}</strong>${badge(key,'ungelesene Themen')}</button>`).join('')}</nav>
+        <div class="forum-navigation">
+          <button type="button" class="forum-category-toggle btn" data-action="toggle-categories" aria-expanded="false" aria-controls="forumCategories">
+            <span>Themen wechseln</span><svg class="pf-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <nav class="forum-categories" id="forumCategories" aria-label="Forumsbereiche">${Object.entries(categories).map(([key,entry]) =>
+            `<button type="button" class="forum-category" data-category="${key}" aria-pressed="false">${studyMini(entry.icon,'mini-small')}
+              <strong>${entry.name}<small class="forum-following-label" hidden>Gefolgt</small></strong>${badge(key,'ungelesene Themen')}</button>`).join('')}</nav>
+        </div>
         <div class="forum-content"><p class="forum-status" role="status"></p><div class="forum-main"></div></div>
       </div>
       <aside class="forum-admin" hidden></aside>
@@ -239,6 +254,9 @@
     const main = root.querySelector('.forum-main');
     const status = root.querySelector('[role="status"]');
     const admin = root.querySelector('.forum-admin');
+    const categoryToggle = root.querySelector('.forum-category-toggle');
+    const categoryNav = root.querySelector('.forum-categories');
+    const topicTabs = {all:'Alle Beiträge', unread:'Ungelesen', unanswered:'Ohne Antwort'};
     const active = () => root.isConnected && cloudUser?.id === user && hasLearningAccess();
     const privacyText = 'Verwende für Fallbesprechungen fiktive Beispiele. Lass Namen, Patientendaten und erkennbare Angaben zu Einrichtungen weg.';
     const profileLink = '<button type="button" class="btn" data-action="profile">Nickname im Profil eintragen</button>';
@@ -250,7 +268,7 @@
         <button type="submit" class="btn primary">Antwort veröffentlichen</button>
       </form>`;
     };
-    const topicComposer = () => profile?.nickname ? `<details class="forum-compose"><summary>Beitrag schreiben</summary>
+    const topicComposer = () => profile?.nickname ? `<details class="forum-compose"><summary><svg class="pf-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Beitrag schreiben</summary>
       <form data-action="new-topic">
         <p class="muted">${selectedCategory === 'feedback'
           ? 'Beschreibe kurz, was du dir wünschst oder wo dir in der App etwas fehlt.' : privacyText}</p>
@@ -260,7 +278,17 @@
         <button type="submit" class="btn primary">Beitrag veröffentlichen</button>
       </form></details>` : `<p>Mit einem Nickname kannst du eigene Beiträge und Antworten schreiben.</p>${profileLink}`;
 
-    async function loadTopics() {
+    function updateFollowing() {
+      const buttons = Object.keys(categories).map(key => categoryNav.querySelector(`[data-category="${key}"]`));
+      buttons.sort((a,b) => Number(following.has(b.dataset.category)) - Number(following.has(a.dataset.category)));
+      for (const button of buttons) {
+        button.querySelector('.forum-following-label').hidden = !following.has(button.dataset.category);
+        categoryNav.append(button);
+      }
+    }
+    updateFollowing();
+
+    async function loadTopics(focusAction = '') {
       const current = ++request;
       topic = null;
       const category = selectedCategory;
@@ -271,23 +299,30 @@
       try {
         let query = cloudClient.from('forum_topic_overview').select(overviewFields).eq('category',category);
         if (!moderator) query = query.eq('hidden',false);
-        if (unreadOnly) query = query.eq('unread',true);
+        if (topicFilter === 'unread') query = query.eq('unread',true);
+        if (topicFilter === 'unanswered') query = query.eq('reply_count',0);
         if (category === 'praxis' && selectedSetting) query = query.eq('care_setting',selectedSetting);
         const {data,error} = await query.order('featured',{ascending:false}).order('pinned',{ascending:false})
           .order('latest_at',{ascending:false}).order('id',{ascending:false}).range(page * pageSize,(page + 1) * pageSize);
         if (error) throw error;
         if (!active() || current !== request) return;
         status.textContent = '';
-        main.innerHTML = `<section class="panel forum-panel">
+        main.innerHTML = `<section class="forum-panel forum-feed">
           <div class="forum-list-head">
-            <div><h3>${categories[category].name}</h3><p>${categories[category].description}</p></div>
+            <span class="forum-topic-icon">${studyMini(categories[category].icon,'mini-small')}</span>
+            <div><h3>${categories[category].name}</h3><p>${categories[category].description}</p>
+            <button class="btn forum-follow" type="button" data-action="follow" aria-pressed="${following.has(category)}">
+              <span class="forum-follow-check" aria-hidden="true">✓</span>Thema folgen</button></div>
           </div>
+          ${topicComposer()}
           <div class="forum-toolbar">
-            <button class="btn" type="button" data-action="refresh">${studyMini('repeat','mini-small')} Liste aktualisieren</button>
-            <label class="forum-checkbox"><input type="checkbox" id="forumUnreadOnly"${unreadOnly ? ' checked' : ''}> Nur ungelesene Themen</label>
+            <div class="forum-filters" role="group" aria-label="Beiträge filtern">${Object.entries(topicTabs).map(([key,label]) =>
+              `<button class="btn" type="button" data-filter="${key}" aria-pressed="${key === topicFilter}">${label}</button>`).join('')}</div>
+            <button class="btn forum-refresh" type="button" data-action="refresh" aria-label="Liste aktualisieren" title="Liste aktualisieren">
+              <svg class="pf-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a8 8 0 1 0 .4 7M20 3v5h-5"/></svg>
+            </button>
           </div>
           ${category === 'praxis' ? `<label for="forumSettingFilter">Einsatzbereich filtern</label><select id="forumSettingFilter">${settingOptions(selectedSetting,'Alle Einsatzbereiche')}</select>` : ''}
-          ${topicComposer()}
           <div class="forum-list">${data?.length ? data.slice(0,pageSize).map(row => `<article class="forum-thread forum-topic-row${row.unread ? ' forum-unread' : ''}">
             <div class="forum-topic-tags">
               ${row.unread ? '<span class="forum-badge">Neu</span>' : ''}
@@ -295,16 +330,21 @@
               ${row.hidden ? '<span class="tag">Ausgeblendet</span>' : ''}
               ${row.care_setting ? `<span class="tag">${esc(profileSettings[row.care_setting])}</span>` : ''}
             </div>
-            <h4><button class="forum-thread-title" type="button" data-action="open" data-id="${esc(row.id)}">${esc(row.title)}</button></h4>
+            <h4><button class="forum-thread-title" type="button" data-action="open" data-id="${esc(row.id)}">
+              <span>${esc(row.title)}</span><svg class="pf-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button></h4>
             <div class="forum-topic-meta">${forumAuthor(row)}
               <p><strong>${Number(row.reply_count)} ${Number(row.reply_count) === 1 ? 'Antwort' : 'Antworten'}</strong>
                 <span>Zuletzt aktiv ${forumTime(row.latest_at)}</span></p>
             </div>
-          </article>`).join('') : `<p class="forum-empty">${unreadOnly ? 'Hier sind alle Themen gelesen.' : 'Hier gibt es noch keine Beiträge.'}</p>`}</div>
+          </article>`).join('') : `<p class="forum-empty">${topicFilter === 'unread' ? 'Hier sind alle Themen gelesen.'
+            : topicFilter === 'unanswered' ? 'Hier gibt es keine Beiträge ohne Antwort.' : 'Hier gibt es noch keine Beiträge.'}</p>`}</div>
           ${page || data?.length > pageSize ? `<div class="flex">
             ${page ? '<button type="button" class="btn" data-action="previous">Neuere Beiträge</button>' : ''}
             ${data?.length > pageSize ? '<button type="button" class="btn" data-action="next">Ältere Beiträge</button>' : ''}</div>` : ''}
         </section>`;
+        if (focusAction === 'filter') main.querySelector('[data-filter][aria-pressed="true"]')?.focus({preventScroll:true});
+        if (focusAction === 'refresh') main.querySelector('[data-action="refresh"]')?.focus({preventScroll:true});
       } catch(error) {
         if (active() && current === request) status.textContent = forumError(error);
       }
@@ -441,15 +481,41 @@
       if (button.dataset.category) {
         selectedCategory = button.dataset.category;
         page = 0;
+        categoryToggle.setAttribute('aria-expanded','false');
+        if (categoryToggle.getClientRects().length) categoryToggle.focus({preventScroll:true});
         loadTopics();
         return;
       }
+      if (button.dataset.filter && topicFilter !== button.dataset.filter) {
+        topicFilter = button.dataset.filter;
+        page = 0;
+        loadTopics('filter');
+        return;
+      }
       const action = button.dataset.action;
+      if (action === 'toggle-categories') {
+        button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded') !== 'true'));
+      }
+      if (action === 'follow') {
+        const wasFollowing = following.has(selectedCategory);
+        if (wasFollowing) following.delete(selectedCategory);
+        else following.add(selectedCategory);
+        try {
+          localStorage.setItem(followingKey,JSON.stringify([...following]));
+          button.setAttribute('aria-pressed',String(!wasFollowing));
+          updateFollowing();
+          status.textContent = wasFollowing ? 'Thema aus deinen gefolgten Themen entfernt.' : 'Das Thema steht jetzt oben in deiner Themenliste.';
+        } catch {
+          if (wasFollowing) following.add(selectedCategory);
+          else following.delete(selectedCategory);
+          status.textContent = 'Themenauswahl konnte in diesem Browser nicht gespeichert werden.';
+        }
+      }
       if (action === 'profile') go('konto');
       if (action === 'inbox') window.openForumInbox();
       if (action === 'message') window.openForumInbox(button.dataset.recipient);
       if (action === 'back') loadTopics();
-      if (action === 'refresh') { page = 0; loadTopics(); window.refreshForumIndicators(true); }
+      if (action === 'refresh') { page = 0; loadTopics('refresh'); window.refreshForumIndicators(true); }
       if (action === 'open') { replyPage = 0; loadTopic(button.dataset.id,button.dataset.reply); }
       if (action === 'next' || action === 'previous') { page += action === 'next' ? 1 : -1; loadTopics(); }
       if (action === 'next-reply' || action === 'previous-reply') { replyPage += action === 'next-reply' ? 1 : -1; loadTopic(topic.id); }
@@ -457,7 +523,6 @@
     });
     root.addEventListener('change',event => {
       if (event.target.id === 'forumSettingFilter') { selectedSetting = event.target.value; page = 0; loadTopics(); }
-      if (event.target.id === 'forumUnreadOnly') { unreadOnly = event.target.checked; page = 0; loadTopics(); }
     });
     root.addEventListener('submit',async event => {
       const form = event.target;
