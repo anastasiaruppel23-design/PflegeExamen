@@ -159,7 +159,7 @@ async function dictateIntoPreview(scope) {
   await scope.getByRole('button', {name: 'Diktieren', exact: true}).click();
   await scope.getByText('Diktat läuft. Sprich jetzt.', {exact: true}).waitFor();
   await scope.getByRole('button', {name: 'Beenden', exact: true}).click();
-  const preview = scope.getByLabel('Diktatvorschau');
+  const preview = scope.getByLabel('Textvorschau');
   await preview.waitFor();
   return preview;
 }
@@ -352,6 +352,13 @@ async function checkForum(page) {
   assert.equal(await entry.evaluate(node => node.nextElementSibling.id), 'menu-organisation');
   await entry.getByRole('button', {name: 'Austausch'}).click();
   const forum = page.locator('.forum-page');
+  const switchTopic = forum.getByRole('button', {name: 'Themen wechseln'});
+  const chooseTopic = async title => {
+    await switchTopic.click();
+    await forum.getByRole('button', {name: new RegExp(title)}).click();
+    assert.equal(await switchTopic.getAttribute('aria-expanded'), 'false');
+  };
+  await switchTopic.click();
   for (const title of ['Prüfung & Lernfragen', 'Praxis & Fallbesprechung', 'Lernpartner finden', 'Erfahrungen & Gefühle', 'Feedback & Wunschthemen']) {
     await forum.getByRole('button', {name: new RegExp(title)}).waitFor();
   }
@@ -363,7 +370,17 @@ async function checkForum(page) {
   await profile.getByText('Dein Profil für den Austausch wurde gespeichert.').waitFor();
 
   await page.evaluate(() => go('austausch'));
-  await forum.getByRole('button', {name: /Praxis & Fallbesprechung/}).click();
+  await chooseTopic('Praxis & Fallbesprechung');
+  const follow = forum.getByRole('button', {name: 'Thema folgen', exact: true});
+  await follow.click();
+  assert.equal(await follow.getAttribute('aria-pressed'), 'true');
+  await page.evaluate(() => { go('start'); go('austausch'); });
+  await follow.waitFor();
+  await chooseTopic('Praxis & Fallbesprechung');
+  await forum.getByRole('heading', {name: 'Praxis & Fallbesprechung'}).waitFor();
+  assert.equal(await follow.getAttribute('aria-pressed'), 'true');
+  await follow.click();
+  assert.equal(await follow.getAttribute('aria-pressed'), 'false');
   await forum.getByText('Beitrag schreiben', {exact: true}).click();
   await forum.getByLabel('Titel', {exact: true}).fill('Übungsfall zur Übergabe');
   await forum.getByLabel('Einsatzbereich des Falls').selectOption('akut');
@@ -386,14 +403,19 @@ async function checkForum(page) {
   await forum.getByText('Darauf kann ich direkt antworten.', {exact: true}).waitFor();
   assert.equal(await forum.locator('.forum-reply-reference').innerText(), 'Antwort an Lernfüchsin');
 
-  await forum.getByRole('button', {name: /Feedback & Wunschthemen/}).click();
+  await forum.getByRole('button', {name: 'Zur Übersicht'}).click();
+  await forum.getByRole('button', {name: 'Ohne Antwort'}).click();
+  await forum.getByText('Hier gibt es keine Beiträge ohne Antwort.').waitFor();
+  await forum.getByRole('button', {name: 'Alle Beiträge'}).click();
+
+  await chooseTopic('Feedback & Wunschthemen');
   await forum.getByText('Beitrag schreiben', {exact: true}).click();
   await forum.getByLabel('Titel', {exact: true}).fill('Wunschthema für das Examen');
   await forum.getByLabel('Dein Beitrag', {exact: true}).fill('Ich wünsche mir weitere Übungsfälle zur Übergabe.');
   await forum.getByRole('button', {name: 'Beitrag veröffentlichen'}).click();
   await forum.getByRole('heading', {name: 'Wunschthema für das Examen'}).waitFor();
 
-  await forum.getByRole('button', {name: /Prüfung & Lernfragen/}).click();
+  await chooseTopic('Prüfung & Lernfragen');
   const peerPost = forum.locator('article').filter({hasText: 'Frage aus der Lerngruppe'});
   await peerPost.getByText('Neu', {exact: true}).waitFor();
   await forum.screenshot({path:path.join(out, 'forum-390.png')});
@@ -404,9 +426,10 @@ async function checkForum(page) {
   await forum.getByText('Danke. Deine Meldung wurde an die Moderation gesendet.').waitFor();
   assert.equal(await forum.getByText('Moderation und PLZ-Übersicht').count(), 0);
   await forum.getByRole('button', {name: 'Zur Übersicht'}).click();
-  await forum.getByLabel('Nur ungelesene Themen').check();
+  await forum.getByRole('button', {name: 'Ungelesen', exact: true}).click();
   await forum.getByText('Hier sind alle Themen gelesen.').waitFor();
-  await forum.getByLabel('Nur ungelesene Themen').uncheck();
+  await forum.getByRole('button', {name: 'Alle Beiträge'}).click();
+  await forum.getByRole('button', {name: 'Liste aktualisieren'}).click();
   await forum.getByRole('button', {name: 'Frage aus der Lerngruppe'}).click();
 
   await page.evaluate(async () => { window.seedForumInbox(); await window.refreshForumIndicators(true); });
@@ -416,8 +439,8 @@ async function checkForum(page) {
   await inbox.getByRole('heading', {name: 'PflegePeer', exact: true}).waitFor();
   await inbox.locator('.inbox-messages').getByText('Hast du Lust, gemeinsam zu üben?').waitFor();
   await page.locator('.account-toggle [data-forum-counter="mail"]').waitFor({state: 'hidden'});
-  assert.equal(await inbox.locator('#inboxMessage + .answer-tools .answer-actions button').count(), 4);
-  assert.equal(await inbox.locator('#inboxMessage + .answer-tools audio + .answer-remove').count(), 1);
+  assert.equal(await inbox.locator('#inboxMessage + .answer-tools .answer-actions button').count(), 2);
+  assert.ok(await inbox.locator('#inboxMessage + .answer-tools .answer-media').isHidden());
   await inbox.getByLabel('Deine Nachricht').fill('Ja, lass uns nächste Woche zusammen lernen.');
   await inbox.getByRole('button', {name: 'Nachricht senden'}).click();
   await inbox.locator('.inbox-messages').getByText('Ja, lass uns nächste Woche zusammen lernen.').waitFor();
@@ -534,18 +557,19 @@ async function checkTrainingRefresh(page) {
   assert.match(await page.locator('.exam-task').first().innerText(), /Punkte/);
   const firstTask = page.locator('.exam-task').first();
   const actions = firstTask.locator('.answer-actions');
-  assert.deepEqual(await actions.locator('button').allTextContents(), ['Aufnehmen','Diktieren','Anhören','Übernehmen']);
-  const [recordBox, dictateBox, playBox, acceptBox] = await Promise.all(
+  assert.deepEqual(await actions.locator('button').allTextContents(), ['Aufnehmen','Diktieren']);
+  const [recordBox, dictateBox] = await Promise.all(
     (await actions.locator('button').all()).map(button => button.boundingBox())
   );
-  assert.equal(recordBox.x, playBox.x);
-  assert.equal(dictateBox.x, acceptBox.x);
   assert.equal(recordBox.y, dictateBox.y);
-  assert.equal(playBox.y, acceptBox.y);
+  assert.ok(recordBox.height >= 48 && dictateBox.height >= 48);
+  await firstTask.getByLabel('Mikrofonhilfe').click();
+  await firstTask.getByText('Mikrofon und Audio', {exact:true}).waitFor();
+  await firstTask.getByLabel('Mikrofonhilfe').click();
   const playback = firstTask.getByRole('button', {name: 'Anhören', exact: true});
   const accept = firstTask.getByRole('button', {name: 'Übernehmen', exact: true});
-  assert.ok(await playback.isDisabled());
-  assert.ok(await accept.isDisabled());
+  assert.ok(await playback.isHidden());
+  assert.ok(await accept.isHidden());
   const preview = await dictateIntoPreview(firstTask);
   assert.equal(await field.inputValue(), draft);
   assert.equal(await preview.inputValue(), 'Ich prüfe die Ressourcen.');
@@ -576,6 +600,11 @@ async function checkTrainingRefresh(page) {
     throw new Error('Mikrofonstatus im Browsertest: '+status, {cause:error});
   }
   await page.waitForFunction(() => window.testRecordingHasAudio);
+  await firstTask.getByRole('button', {name:'Pausieren', exact:true}).click();
+  await firstTask.getByText('Aufnahme pausiert.', {exact:true}).waitFor();
+  await firstTask.getByRole('button', {name:'Fortsetzen', exact:true}).click();
+  await firstTask.getByText('Aufnahme läuft. Sprich jetzt.', {exact:true}).waitFor();
+  await firstTask.screenshot({path:path.join(out, 'answer-recording-390.png')});
   await firstTask.getByRole('button', {name: 'Beenden', exact: true}).click();
   await playback.click();
   assert.ok(await firstTask.locator('audio').evaluate(async audio => {
@@ -589,17 +618,26 @@ async function checkTrainingRefresh(page) {
   const player = firstTask.locator('audio');
   await player.waitFor();
   const convert = firstTask.getByRole('button', {name:'In Text', exact:true});
-  await convert.click();
-  await firstTask.getByText('Leere das Antwortfeld', {exact:false}).waitFor();
-  assert.equal(await field.inputValue(), answer);
-  await field.fill('');
-  await convert.click();
-  await firstTask.getByText('Die gesamte Aufnahme wird in Text umgewandelt …', {exact:true}).waitFor();
   const transcript = 'Erster Satz der Aufnahme. Ein weiterer Satz. Das Ende der Aufnahme.';
-  await page.evaluate(text => {
-    if (!(window.testAudioSamples instanceof Float32Array) || !window.testAudioSamples.length) throw new Error('Decoded audio is missing');
-    window.finishTestTranscription({status:'done', text});
-  }, transcript);
+  const transcribe = async () => {
+    await convert.click();
+    await firstTask.getByText('Die gesamte Aufnahme wird in Text umgewandelt …', {exact:true}).waitFor();
+    await page.evaluate(text => {
+      if (!(window.testAudioSamples instanceof Float32Array) || !window.testAudioSamples.length) throw new Error('Decoded audio is missing');
+      window.finishTestTranscription({status:'done', text});
+    }, transcript);
+  };
+  await transcribe();
+  await preview.waitFor();
+  assert.equal(await preview.inputValue(), transcript);
+  assert.equal(await field.inputValue(), answer);
+  await firstTask.screenshot({path:path.join(out, 'answer-preview-390.png')});
+  await preview.fill('Korrigierte Aufnahme.');
+  await accept.click();
+  assert.equal(await field.inputValue(), answer+' Korrigierte Aufnahme.');
+
+  await field.fill('');
+  await transcribe();
   await firstTask.getByText('Aufnahme als Text eingefügt.', {exact:false}).waitFor();
   assert.equal(await field.inputValue(), transcript);
   assert.ok(await field.evaluate(element => element === document.activeElement));
@@ -612,16 +650,16 @@ async function checkTrainingRefresh(page) {
   await player.waitFor();
   const remove = firstTask.getByRole('button', {name: 'Löschen', exact: true});
   const [playerBox, removeBox] = await Promise.all([player.boundingBox(), remove.boundingBox()]);
-  assert.equal(await firstTask.locator('audio + .answer-remove').count(), 1);
+  assert.equal(await firstTask.locator('audio + .answer-media-actions .answer-remove').count(), 1);
   assert.ok(removeBox.y >= playerBox.y + playerBox.height);
   page.once('dialog', dialog => dialog.accept());
   await remove.click();
   await firstTask.locator('audio').waitFor({state: 'hidden'});
-  assert.ok(await playback.isDisabled());
+  assert.ok(await playback.isHidden());
   assert.equal(await field.inputValue(), answer);
   await page.reload();
   await page.waitForFunction(() => hasLearningAccess());
-  assert.ok(await playback.isDisabled());
+  assert.ok(await playback.isHidden());
   assert.equal(await field.inputValue(), answer);
   await firstTask.screenshot({path:path.join(out, 'answer-controls-390.png')});
 

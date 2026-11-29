@@ -39,7 +39,7 @@
   }
 
   function note(ui, text) {
-    if (ui.tools.isConnected) ui.status.textContent = text;
+    if (ui.tools.isConnected && ui.status.textContent !== text) ui.status.textContent = text;
   }
 
   function refreshAudio(ui) {
@@ -60,6 +60,7 @@
     if (!ui.player) return;
     ui.player.pause();
     ui.player.removeAttribute('src');
+    ui.player.load();
     ui.player.hidden = true;
     if (ui.url) URL.revokeObjectURL(ui.url);
     ui.url = null;
@@ -256,17 +257,24 @@
     const dictating = capture?.mode === 'dictate' && !capture.ending;
     ui.dictate.lastElementChild.textContent = dictating ? 'Beenden' : 'Diktieren';
     ui.dictate.dataset.running = String(dictating);
-    ui.dictate.disabled = !Speech || Boolean(capture && !dictating);
+    ui.dictate.disabled = !Speech || ui.audioBusy || Boolean(capture && !dictating);
     if (ui.search) return;
+    const paused = capture?.recorder?.state === 'paused';
     ui.record.lastElementChild.textContent = recording ? 'Beenden' : 'Aufnehmen';
     ui.record.dataset.running = String(recording);
     ui.record.disabled = !canRecord || ui.audioBusy || Boolean(capture && !recording);
+    ui.captureBar.hidden = !recording || !capture.recorder;
+    ui.pause.lastElementChild.textContent = paused ? 'Fortsetzen' : 'Pausieren';
+    ui.captureBar.dataset.paused = String(paused);
+    ui.media.hidden = !ui.hasAudio || Boolean(capture);
+    ui.play.hidden = !ui.player.hidden;
     ui.play.disabled = !ui.hasAudio || ui.audioBusy || Boolean(capture);
     ui.remove.disabled = ui.play.disabled;
-    ui.convert.hidden = !ui.playbackBlob;
-    ui.convert.disabled = ui.play.disabled || !canTranscribe;
+    ui.convert.hidden = !ui.playbackBlob || !canTranscribe;
+    ui.convert.disabled = ui.play.disabled;
     ui.convert.lastElementChild.textContent = transcription?.ui === ui ? 'Wird umgewandelt …' : 'In Text';
     ui.accept.disabled = !ui.preview.value.trim() || Boolean(capture);
+    ui.live.hidden = !dictating || !ui.live.textContent;
   }
 
   function setTranscript(ui, text) {
@@ -348,7 +356,7 @@
     const text = data.text.trim();
     if (!text) {
       note(ui, 'In dieser Aufnahme wurde keine Sprache erkannt.');
-    } else if (ui.field.value.trim() || exceedsAnswerLimit(ui.field, text)) {
+    } else if (ui.field.value.trim() || ui.preview.value.trim() || exceedsAnswerLimit(ui.field, text)) {
       setTranscript(ui, joinText(ui.preview.value, text));
       note(ui, 'Der Text steht in der Vorschau. Du kannst ihn bearbeiten und mit „Übernehmen“ zur Antwort hinzufügen.');
       ui.preview.scrollIntoView({block:'nearest'});
@@ -359,12 +367,6 @@
 
   async function transcribeAudio(ui) {
     if (!owner || !ui.playbackBlob || ui.audioBusy || active || !canTranscribe) return;
-    if (ui.field.value.trim()) {
-      note(ui, 'Leere das Antwortfeld, um die Aufnahme als Text einzufügen.');
-      ui.field.focus({preventScroll:true});
-      ui.field.scrollIntoView({block:'nearest'});
-      return;
-    }
     if (transcription) {
       note(ui, 'Eine andere Aufnahme wird gerade in Text umgewandelt.');
       return;
@@ -463,6 +465,10 @@
         }
         capture.segment = final.join(' ').trim();
         capture.interim = interim.join(' ').trim();
+        if (capture.ui.live) {
+          capture.ui.live.textContent = joinText(capture.text, recognitionText(capture));
+          capture.ui.live.hidden = !capture.ui.live.textContent;
+        }
       };
       recognizer.onerror = event => {
         if (!isCurrent() || capture.discard) return;
@@ -487,6 +493,8 @@
     clearTimeout(capture.startNotice);
     clearTimeout(capture.stopNotice);
     clearTimeout(capture.restartTimer);
+    clearInterval(capture.clock);
+    if (capture.ui.live) capture.ui.live.textContent = '';
     refreshButtons(capture.ui);
   }
 
@@ -531,6 +539,40 @@
     }
   }
 
+  function elapsedRecording(capture) {
+    return capture.elapsed + (capture.startedAt === null ? 0 : performance.now() - capture.startedAt);
+  }
+
+  function showRecordingTime(capture) {
+    const seconds = Math.floor(elapsedRecording(capture) / 1000);
+    capture.ui.clock.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+
+  function pauseRecording(ui) {
+    const capture = active;
+    if (capture?.ui !== ui || capture.ending || !capture.recorder) return;
+    try {
+      if (capture.recorder.state === 'recording') {
+        capture.recorder.pause();
+        capture.elapsed = elapsedRecording(capture);
+        capture.startedAt = null;
+        clearTimeout(capture.timer);
+        note(ui, 'Aufnahme pausiert.');
+      } else if (capture.recorder.state === 'paused') {
+        capture.recorder.resume();
+        capture.startedAt = performance.now();
+        capture.timer = setTimeout(stopCapture, Math.max(0, maxRecordingMs - capture.elapsed));
+        note(ui, 'Aufnahme läuft. Sprich jetzt.');
+      } else {
+        return;
+      }
+      showRecordingTime(capture);
+      refreshButtons(ui);
+    } catch {
+      note(ui, 'Der Aufnahmestatus konnte nicht geändert werden.');
+    }
+  }
+
   function createRecorder(stream) {
     const opus = 'audio/webm;codecs=opus';
     if (window.MediaRecorder.isTypeSupported?.(opus)) {
@@ -561,6 +603,7 @@
         stream.getTracks().forEach(track => track.stop());
         const blob = new Blob(chunks, {type: recorder.mimeType || chunks[0]?.type});
         try {
+          if (capture.discard || capture.session !== generation) return;
           if (blob.size) {
             await updateLocalAudio({user:capture.user, key:ui.key, blob, pending:true, version:crypto.randomUUID()});
           } else {
@@ -578,6 +621,13 @@
         }
       };
       recorder.start(1000);
+      capture.elapsed = 0;
+      capture.startedAt = performance.now();
+      clearTimeout(capture.timer);
+      capture.timer = setTimeout(stopCapture, maxRecordingMs);
+      capture.clock = setInterval(() => showRecordingTime(capture), 250);
+      showRecordingTime(capture);
+      refreshButtons(ui);
       note(ui, 'Aufnahme läuft. Sprich jetzt.');
     } catch (error) {
       if (active !== capture) return;
@@ -588,7 +638,7 @@
   }
 
   function startCapture(ui, mode) {
-    if (!owner) return;
+    if (!owner || ui.audioBusy) return;
     if (active) {
       if (active.ui === ui && active.mode === mode) stopCapture();
       else note(ui, 'Beende zuerst die laufende Aufnahme oder das Diktat.');
@@ -620,9 +670,10 @@
   const icons = {
     record: '<circle cx="12" cy="12" r="6" fill="#b42332" stroke="none"/>',
     dictate: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6"/>',
+    pause: '<path class="answer-pause-icon" d="M9 5v14m6-14v14"/><path class="answer-resume-icon" d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/>',
     play: '<path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/>',
     accept: '<path d="m5 12 4 4L19 6"/>',
-    convert: '<path d="M5 4h14M12 4v16m-4 0h8"/>',
+    convert: '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h7"/>',
     remove: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>'
   };
 
@@ -639,19 +690,26 @@
     if (field.dataset.answerReady) return;
     const tools = document.createElement('div');
     const ui = {key, field, tools, search, audioBusy: false, previousAnswer: field.closest('[data-previous-answer]')};
-    tools.className = 'answer-tools';
+    tools.className = search ? 'answer-tools answer-search-tools' : 'answer-tools answer-editor-tools';
     const dictate = voiceButton('dictate', 'Diktieren');
-    tools.innerHTML = '<p class="answer-status muted" role="status"></p>'+
-      (search ? dictate : '<div class="answer-actions">'+voiceButton('record', 'Aufnehmen')+dictate+
-        voiceButton('play', 'Anhören')+voiceButton('accept', 'Übernehmen')+'</div>'+
-        '<audio controls preload="none" hidden aria-label="Deine Sprachaufnahme"></audio>'+
-        voiceButton('remove', 'Löschen', 'answer-remove')+
-        voiceButton('convert', 'In Text', 'answer-convert')+
-        '<label class="answer-transcript" hidden>Diktatvorschau<textarea rows="3"></textarea></label>'+
-        '<details class="answer-note"><summary>Hinweise zu Mikrofon und Audio</summary><p>Aufnahmen sind bis zu zehn Minuten lang und werden nach dem Beenden automatisch gespeichert. Öffne eine Aufnahme mit „Anhören“. „In Text“ wandelt sie auf diesem Gerät um und füllt ein leeres Antwortfeld. Beim ersten Mal lädt der Browser dafür Sprachdateien (rund 66 MB).</p>'+
-        '<p>„Diktieren“ erkennt Sprache live. Mit „Übernehmen“ fügst du die Vorschau ins Antwortfeld ein. Je nach Browser kann das Live-Diktat einen externen Dienst verwenden. Nutze fiktive Angaben.</p>'+
+    const status = '<p class="answer-status" role="status"></p>';
+    tools.innerHTML = search ? status + dictate :
+      '<div class="answer-bar"><div class="answer-actions" role="group" aria-label="Spracheingabe">'+
+        voiceButton('record', 'Aufnehmen')+dictate+'</div>'+
+        '<details class="answer-note"><summary aria-label="Mikrofonhilfe" title="Mikrofonhilfe"><span aria-hidden="true">?</span></summary>'+
+        '<div class="answer-help"><strong>Mikrofon und Audio</strong>'+
+        '<p>Aufnahmen werden nach dem Beenden gespeichert und sind bis zu zehn Minuten lang. Nach „Anhören“ wandelt „In Text“ die Aufnahme auf diesem Gerät um. Beim ersten Mal lädt der Browser Sprachdateien (rund 66 MB).</p>'+
+        '<p>„Diktieren“ erkennt Sprache live. Mit „Übernehmen“ fügst du die bearbeitete Vorschau zur Antwort hinzu. Der Browser kann für das Diktat einen externen Dienst verwenden. Nutze fiktive Angaben.</p>'+
         (!canTranscribe ? '<p>„In Text“ ist in diesem Browser nicht verfügbar.</p>' : '')+
-        (field.dataset.voiceReply ? '<p>Die Sprachaufnahme bleibt bei dir. Gesendet wird der Text aus dem Antwortfeld.</p>' : '')+'</details>');
+        (field.dataset.voiceReply ? '<p>Beim Veröffentlichen wird der Text aus dem Antwortfeld gesendet.</p>' : '')+'</div></details></div>'+
+      '<div class="answer-capture" hidden><span class="answer-clock" aria-hidden="true">0:00</span>'+voiceButton('pause', 'Pausieren')+'</div>'+
+      '<div class="answer-media" hidden>'+voiceButton('play', 'Anhören')+
+        '<audio controls preload="none" hidden aria-label="Deine Sprachaufnahme"></audio>'+
+        '<div class="answer-media-actions">'+voiceButton('convert', 'In Text', 'answer-convert')+
+        voiceButton('remove', 'Löschen', 'answer-remove')+'</div></div>'+
+      status+'<p class="answer-live" hidden></p>'+
+      '<div class="answer-transcript" hidden><label>Textvorschau<textarea rows="3" aria-label="Textvorschau"></textarea></label>'+
+        voiceButton('accept', 'Übernehmen', 'answer-accept')+'</div>';
     for (const button of tools.querySelectorAll('[data-voice]')) ui[button.dataset.voice] = button;
     ui.status = tools.querySelector('[role="status"]');
     ui.dictate.onclick = () => startCapture(ui, 'dictate');
@@ -662,7 +720,12 @@
       if (!Speech) tools.hidden = true;
       return;
     }
+    field.classList.add('answer-editor-field');
     ui.player = tools.querySelector('audio');
+    ui.media = tools.querySelector('.answer-media');
+    ui.captureBar = tools.querySelector('.answer-capture');
+    ui.clock = tools.querySelector('.answer-clock');
+    ui.live = tools.querySelector('.answer-live');
     ui.transcript = tools.querySelector('.answer-transcript');
     ui.preview = ui.transcript.querySelector('textarea');
     ui.preview.oninput = () => refreshButtons(ui);
@@ -673,6 +736,7 @@
       field.addEventListener('input', () => saveDraft(ui));
     }
     ui.record.onclick = () => startCapture(ui, 'record');
+    ui.pause.onclick = () => pauseRecording(ui);
     ui.play.onclick = () => playAudio(ui);
     ui.accept.onclick = () => takeTranscript(ui);
     ui.convert.onclick = () => transcribeAudio(ui);
