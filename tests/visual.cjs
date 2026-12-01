@@ -137,6 +137,11 @@ function mockSpeechRecognition() {
     start() {
       queueMicrotask(() => {
         this.onstart();
+        if (window.testSpeechError) {
+          this.onerror({error: window.testSpeechError});
+          this.onend();
+          return;
+        }
         if (!window.testSpeechSessions?.length) return;
         if (this.continuous) throw new Error('Expected Android single-utterance recognition');
         const segment = window.testSpeechSessions.shift();
@@ -147,11 +152,12 @@ function mockSpeechRecognition() {
     }
     stop() {
       queueMicrotask(() => {
-        const transcript = window.testDictationText || 'Ich prüfe die Ressourcen.';
+        const transcript = window.testDictationText ?? 'Ich prüfe die Ressourcen.';
         this.onresult({resultIndex: 0, results: [{0: {transcript}, isFinal: true}]});
         this.onend();
       });
     }
+    abort() {}
   };
 }
 
@@ -159,7 +165,7 @@ async function dictateIntoPreview(scope) {
   await scope.getByRole('button', {name: 'Diktieren', exact: true}).click();
   await scope.getByText('Diktat läuft. Sprich jetzt.', {exact: true}).waitFor();
   await scope.getByRole('button', {name: 'Beenden', exact: true}).click();
-  const preview = scope.getByLabel('Textvorschau');
+  const preview = scope.getByRole('textbox', {name:'Textvorschau Diktat'});
   await preview.waitFor();
   return preview;
 }
@@ -168,14 +174,14 @@ function mockAudioTranscription() {
   const BrowserWorker = window.Worker;
   window.Worker = class extends BrowserWorker {
     constructor(url, options) {
-      if (url !== './transcription-worker.js?v=1') {
+      if (url !== './transcription-worker.js?v=2') {
         super(url, options);
         return;
       }
       return {
         postMessage(samples) {
           window.testAudioSamples = samples;
-          this.onmessage({data:{status:'running'}});
+          this.onmessage({data:{status:'loading'}});
           window.finishTestTranscription = data => this.onmessage({data});
         },
         terminate() {}
@@ -551,7 +557,7 @@ async function checkTrainingRefresh(page) {
 
   await page.evaluate(() => go('schriftlich'));
   await page.locator('[data-case]').first().click();
-  const field = page.locator('.exam-task textarea').first();
+  const field = page.locator('.exam-task textarea[data-answer]').first();
   const draft = 'Eigene Einschätzung zum Lernfall.';
   await field.fill(draft);
   assert.match(await page.locator('.exam-task').first().innerText(), /Punkte/);
@@ -567,13 +573,21 @@ async function checkTrainingRefresh(page) {
   await firstTask.getByText('Mikrofon und Audio', {exact:true}).waitFor();
   await firstTask.getByLabel('Mikrofonhilfe').click();
   const playback = firstTask.getByRole('button', {name: 'Anhören', exact: true});
-  const accept = firstTask.getByRole('button', {name: 'Übernehmen', exact: true});
+  const dictation = firstTask.locator('[data-preview="dictation"]');
+  const accept = dictation.getByRole('button', {name: 'Übernehmen', exact: true});
   assert.ok(await playback.isHidden());
   assert.ok(await accept.isHidden());
   const preview = await dictateIntoPreview(firstTask);
   assert.equal(await field.inputValue(), draft);
   assert.equal(await preview.inputValue(), 'Ich prüfe die Ressourcen.');
   await preview.fill('Ich prüfe die vorhandenen Ressourcen.');
+  await page.evaluate(() => {go('modelle'); go('schriftlich');});
+  await preview.waitFor();
+  assert.equal(await preview.inputValue(), 'Ich prüfe die vorhandenen Ressourcen.');
+  await page.reload();
+  await preview.waitFor();
+  assert.equal(await preview.inputValue(), 'Ich prüfe die vorhandenen Ressourcen.');
+  assert.equal(await field.inputValue(), draft);
   await accept.click();
   let answer = draft+' Ich prüfe die vorhandenen Ressourcen.';
   assert.equal(await field.inputValue(), answer);
@@ -590,6 +604,40 @@ async function checkTrainingRefresh(page) {
   await preview.waitFor();
   assert.equal(await preview.inputValue(), 'Erster Abschnitt. Zweiter Abschnitt. Letzter Abschnitt.');
   assert.equal(await field.inputValue(), answer);
+
+  await page.evaluate(() => {
+    window.testSpeechSessions = ['Abschnitt vor dem Wechsel.'];
+    window.testDictationText = '';
+  });
+  await firstTask.getByRole('button', {name:'Diktieren', exact:true}).click();
+  await firstTask.locator('.answer-live').filter({hasText:'Abschnitt vor dem Wechsel.'}).waitFor();
+  await page.evaluate(() => {go('modelle'); go('schriftlich');});
+  await preview.waitFor();
+  const dictationBeforeRetry = 'Erster Abschnitt. Zweiter Abschnitt. Letzter Abschnitt. Abschnitt vor dem Wechsel.';
+  assert.equal(await preview.inputValue(), dictationBeforeRetry);
+
+  await page.evaluate(() => { window.testSpeechError = 'network'; });
+  await firstTask.getByRole('button', {name:'Diktieren', exact:true}).click();
+  await firstTask.getByText('Der Spracherkennungsdienst ist nicht erreichbar.', {exact:false}).waitFor();
+  await firstTask.getByRole('button', {name:'Weiter diktieren', exact:true}).waitFor();
+  assert.match(await firstTask.locator('.answer-status').innerText(), /„Aufnehmen“/);
+  assert.equal(await preview.inputValue(), dictationBeforeRetry);
+  await page.evaluate(() => {
+    window.testSpeechError = null;
+    window.testDictationText = 'Nach der Unterbrechung.';
+  });
+  await firstTask.getByRole('button', {name:'Weiter diktieren', exact:true}).click();
+  await firstTask.getByText('Diktat läuft. Sprich jetzt.', {exact:true}).waitFor();
+  await firstTask.getByRole('button', {name:'Beenden', exact:true}).click();
+  const keptDictation = dictationBeforeRetry+' Nach der Unterbrechung.';
+  assert.equal(await preview.inputValue(), keptDictation);
+
+  await page.evaluate(() => { window.testSpeechError = 'not-allowed'; });
+  await firstTask.getByRole('button', {name:'Diktieren', exact:true}).click();
+  await firstTask.getByText('Mikrofonzugriff verweigert.', {exact:false}).waitFor();
+  assert.match(await firstTask.locator('.answer-status').innerText(), /Website- und Geräteeinstellungen/);
+  assert.ok(await field.isEditable());
+  await page.evaluate(() => { window.testSpeechError = null; });
 
   await page.context().grantPermissions(['microphone']);
   await firstTask.getByRole('button', {name: 'Aufnehmen', exact: true}).click();
@@ -614,31 +662,53 @@ async function checkTrainingRefresh(page) {
   await page.reload();
   await page.waitForFunction(() => hasLearningAccess());
   assert.equal(await field.inputValue(), answer);
-  await playback.click();
   const player = firstTask.locator('audio');
-  await player.waitFor();
-  const convert = firstTask.getByRole('button', {name:'In Text', exact:true});
+  assert.ok(await player.isHidden());
+  const convert = firstTask.getByRole('button', {name:'In Text umwandeln', exact:true});
+  const retryConversion = firstTask.getByRole('button', {name:'Erneut umwandeln', exact:true});
+  const stopConversion = firstTask.getByRole('button', {name:'Umwandlung abbrechen', exact:true});
+  const recording = firstTask.locator('[data-preview="recording"]');
+  const recordingPreview = recording.getByRole('textbox');
+  const acceptRecording = recording.getByRole('button', {name:'Übernehmen', exact:true});
   const transcript = 'Erster Satz der Aufnahme. Ein weiterer Satz. Das Ende der Aufnahme.';
-  const transcribe = async () => {
-    await convert.click();
+  const startConversion = async button => {
+    await button.click();
+    await firstTask.getByText('Sprachdateien werden geladen …', {exact:false}).waitFor();
+  };
+  const transcribe = async (button, text) => {
+    await startConversion(button);
+    await page.evaluate(() => window.finishTestTranscription({status:'running'}));
     await firstTask.getByText('Die gesamte Aufnahme wird in Text umgewandelt …', {exact:true}).waitFor();
     await page.evaluate(text => {
       if (!(window.testAudioSamples instanceof Float32Array) || !window.testAudioSamples.length) throw new Error('Decoded audio is missing');
       window.finishTestTranscription({status:'done', text});
-    }, transcript);
+    }, text);
   };
-  await transcribe();
-  await preview.waitFor();
-  assert.equal(await preview.inputValue(), transcript);
+  await transcribe(convert, transcript);
+  await recordingPreview.waitFor();
+  assert.equal(await recordingPreview.inputValue(), transcript);
+  assert.ok(await player.isHidden());
   assert.equal(await field.inputValue(), answer);
   await firstTask.screenshot({path:path.join(out, 'answer-preview-390.png')});
-  await preview.fill('Korrigierte Aufnahme.');
-  await accept.click();
+  await recordingPreview.fill('Korrigierte Aufnahme.');
+  await startConversion(retryConversion);
+  await stopConversion.click();
+  assert.equal(await recordingPreview.inputValue(), 'Korrigierte Aufnahme.');
+  await transcribe(retryConversion, 'Neue Erkennung.');
+  assert.equal(await recordingPreview.inputValue(), 'Neue Erkennung.');
+  assert.equal(await preview.inputValue(), keptDictation);
+  await recordingPreview.fill('Korrigierte Aufnahme.');
+  await page.reload();
+  await recordingPreview.waitFor();
+  assert.equal(await recordingPreview.inputValue(), 'Korrigierte Aufnahme.');
+  await acceptRecording.click();
   assert.equal(await field.inputValue(), answer+' Korrigierte Aufnahme.');
 
   await field.fill('');
-  await transcribe();
-  await firstTask.getByText('Aufnahme als Text eingefügt.', {exact:false}).waitFor();
+  await transcribe(convert, transcript);
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await recordingPreview.inputValue(), transcript);
+  await acceptRecording.click();
   assert.equal(await field.inputValue(), transcript);
   assert.ok(await field.evaluate(element => element === document.activeElement));
   answer = transcript+' Meine Ergänzung.';
@@ -656,6 +726,7 @@ async function checkTrainingRefresh(page) {
   await remove.click();
   await firstTask.locator('audio').waitFor({state: 'hidden'});
   assert.ok(await playback.isHidden());
+  assert.ok(await convert.isHidden());
   assert.equal(await field.inputValue(), answer);
   await page.reload();
   await page.waitForFunction(() => hasLearningAccess());

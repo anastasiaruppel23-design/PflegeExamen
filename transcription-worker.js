@@ -16,7 +16,10 @@ async function loadTranscriber() {
 self.onmessage = async ({data: samples}) => {
   let phase = 'loading';
   try {
-    transcriber ??= await loadTranscriber();
+    if (!transcriber) {
+      self.postMessage({status:'loading'});
+      transcriber = await loadTranscriber();
+    }
     phase = 'transcribing';
     self.postMessage({status:'running'});
     const {text} = await transcriber(samples, {
