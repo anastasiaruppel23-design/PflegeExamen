@@ -10,6 +10,7 @@
   const android = /Android/i.test(navigator.userAgent);
   const micPolicy = document.permissionsPolicy || document.featurePolicy;
   const fields = new Map();
+  const unsavedPreviews = new Map();
   const answerSelector = 'textarea[data-answer], textarea[data-voice-reply]';
   const localAudio = new Map();
   const remoteAudio = new Set();
@@ -52,7 +53,7 @@
 
   function refreshPreviousAnswer(ui) {
     if (ui.previousAnswer) {
-      ui.previousAnswer.hidden = !ui.hasAudio && !ui.field.value.trim();
+      ui.previousAnswer.hidden = !ui.hasAudio && !ui.field.value.trim() && !hasPreview(ui);
     }
   }
 
@@ -109,9 +110,10 @@
     localAudio.clear();
     remoteAudio.clear();
     listed = false;
+    unsavedPreviews.clear();
     fields.forEach(ui => {
       detachPlayback(ui);
-      setTranscript(ui, '');
+      restorePreviews(ui);
       refreshAudio(ui);
     });
     if (!user) return;
@@ -157,13 +159,13 @@
         if (record.blob) remoteAudio.add(record.key);
         else remoteAudio.delete(record.key);
         const ui = fields.get(record.key);
-        if (ui && !ui.audioBusy && active?.ui !== ui && ui.transcript.hidden) {
+         if (ui && !ui.audioBusy && active?.ui !== ui && !hasPreview(ui) && !ui.retryDictation) {
           note(ui, record.blob ? 'Aufnahme mit deinem Konto synchronisiert.' : 'Aufnahme auch im Konto gelöscht.');
         }
       }
     } catch {
       if (session === generation) fields.forEach(ui => {
-        if (!ui.audioBusy && localAudio.get(ui.key)?.pending && active?.ui !== ui && ui.transcript.hidden) {
+         if (!ui.audioBusy && localAudio.get(ui.key)?.pending && active?.ui !== ui && !hasPreview(ui) && !ui.retryDictation) {
           note(ui, 'Änderung ist auf diesem Gerät gespeichert. Die Cloud-Synchronisierung steht noch aus.');
         }
       });
@@ -173,13 +175,8 @@
     }
   }
 
-  async function playAudio(ui) {
-    if (!owner || active || ui.audioBusy) return;
-    fields.forEach(other => {if (other !== ui) other.player.pause();});
-    if (ui.url) {
-      ui.player.play().catch(() => note(ui, 'Tippe im Audioplayer auf Wiedergabe.'));
-      return;
-    }
+  async function loadRecording(ui) {
+    if (ui.playbackBlob) return ui.playbackBlob;
     const session = generation;
     const path = owner+'/'+ui.key+'.audio';
     const local = localAudio.get(ui.key);
@@ -202,18 +199,41 @@
         }
       } catch { /* Offline playback can still use the local file. */ }
     }
-    if (active || ui.audioBusy || session !== generation || localAudio.get(ui.key) !== local || !ui.tools.isConnected) return;
+    if (session !== generation || localAudio.get(ui.key) !== local || !ui.tools.isConnected) return;
     if (!blob) {
       note(ui, 'Aufnahme gerade nicht verfügbar.');
       return;
     }
-    if (ui.url) URL.revokeObjectURL(ui.url);
-    ui.url = URL.createObjectURL(blob);
-    ui.playbackBlob = blob;
-    ui.player.src = ui.url;
-    ui.player.hidden = false;
-    refreshButtons(ui);
-    note(ui, '');
+    return blob;
+  }
+
+  async function playAudio(ui) {
+    if (!owner || ui.audioBusy) return;
+    if (active) {
+      note(ui, 'Beende zuerst die laufende Aufnahme oder das Diktat.');
+      return;
+    }
+    if (!ui.url) {
+      ui.audioBusy = true;
+      refreshButtons(ui);
+      try {
+        const blob = await loadRecording(ui);
+        if (!blob || !ui.field.isConnected) return;
+        if (active) {
+          note(ui, 'Beende zuerst die laufende Aufnahme oder das Diktat.');
+          return;
+        }
+        ui.url = URL.createObjectURL(blob);
+        ui.playbackBlob = blob;
+        ui.player.src = ui.url;
+        ui.player.hidden = false;
+        note(ui, '');
+      } finally {
+        ui.audioBusy = false;
+        refreshButtons(ui);
+      }
+    }
+    fields.forEach(other => {if (other !== ui) other.player.pause();});
     ui.player.play().catch(() => note(ui, 'Tippe im Audioplayer auf Wiedergabe.'));
   }
 
@@ -227,12 +247,13 @@
 
   function microphoneError(error) {
     if (micPolicy?.allowsFeature('microphone') === false) {
-      return 'Diese Ansicht blockiert das Mikrofon. Öffne die Seite in einem eigenen Chrome-Tab.';
+      return 'Diese Ansicht blockiert das Mikrofon. Öffne PflegeFokus direkt im Browser oder tippe deine Antwort.';
     }
     switch (error) {
       case 'NotAllowedError':
       case 'not-allowed':
-        return 'Mikrofonzugriff verweigert. Erlaube ihn in den Chrome-Website-Einstellungen und in den Android-App-Berechtigungen.';
+      case 'SecurityError':
+        return 'Mikrofonzugriff verweigert. Erlaube ihn für PflegeFokus in den Website- und Geräteeinstellungen. Du kannst deine Antwort auch tippen.';
       case 'NotReadableError':
       case 'audio-capture':
         return 'Das Mikrofon ist gerade nicht erreichbar. Schließe andere Apps mit Mikrofonzugriff und versuche es erneut.';
@@ -241,9 +262,9 @@
       case 'network':
         return 'Der Spracherkennungsdienst ist nicht erreichbar. Prüfe die Internetverbindung.';
       case 'service-not-allowed':
-        return 'Chrome hat den Spracherkennungsdienst in dieser Sitzung abgelehnt.';
+        return 'Der Browser hat den Spracherkennungsdienst in dieser Sitzung abgelehnt.';
       case 'no-speech':
-        return 'Es wurde keine Sprache erkannt. Warte auf „Sprich jetzt“ und versuche es erneut.';
+        return 'Es wurde keine Sprache erkannt. Warte auf „Sprich jetzt“, bevor du sprichst.';
       case 'language-not-supported':
         return 'Die Spracherkennung für Deutsch ist in diesem Browser gerade nicht verfügbar.';
       default:
@@ -255,7 +276,7 @@
     const capture = active?.ui === ui ? active : null;
     const recording = capture?.mode === 'record' && !capture.ending;
     const dictating = capture?.mode === 'dictate' && !capture.ending;
-    ui.dictate.lastElementChild.textContent = dictating ? 'Beenden' : 'Diktieren';
+    ui.dictate.lastElementChild.textContent = dictating ? 'Beenden' : ui.retryDictation ? 'Weiter diktieren' : 'Diktieren';
     ui.dictate.dataset.running = String(dictating);
     ui.dictate.disabled = !Speech || ui.audioBusy || Boolean(capture && !dictating);
     if (ui.search) return;
@@ -270,17 +291,58 @@
     ui.play.hidden = !ui.player.hidden;
     ui.play.disabled = !ui.hasAudio || ui.audioBusy || Boolean(capture);
     ui.remove.disabled = ui.play.disabled;
-    ui.convert.hidden = !ui.playbackBlob || !canTranscribe;
-    ui.convert.disabled = ui.play.disabled;
-    ui.convert.lastElementChild.textContent = transcription?.ui === ui ? 'Wird umgewandelt …' : 'In Text';
-    ui.accept.disabled = !ui.preview.value.trim() || Boolean(capture);
+    ui.convert.hidden = !ui.hasAudio || !canTranscribe;
+    const converting = transcription?.ui === ui;
+    ui.convert.disabled = ui.play.disabled && !converting;
+    ui.convert.lastElementChild.textContent = converting ? 'Umwandlung abbrechen'
+      : ui.previews.recording.field.value.trim() ? 'Erneut umwandeln' : 'In Text umwandeln';
+    for (const [kind, preview] of Object.entries(ui.previews)) {
+      preview.field.readOnly = kind === 'dictation' ? capture?.mode === 'dictate' : converting;
+      preview.accept.disabled = !preview.field.value.trim() || Boolean(capture) || preview.field.readOnly;
+    }
     ui.live.hidden = !dictating || !ui.live.textContent;
   }
 
-  function setTranscript(ui, text) {
-    ui.preview.value = text;
-    ui.transcript.hidden = !text;
+  function hasPreview(ui) {
+    return Object.values(ui.previews).some(preview => preview.field.value.trim());
+  }
+
+  function previewKey(ui, kind) {
+    return 'pflegefokus-voice-preview:'+JSON.stringify([owner, ui.key, kind]);
+  }
+
+  function savePreview(ui, kind, value) {
+    // Keep unaccepted practice drafts on this device. Forum composers keep their usual lifetime.
+    if (!ui.field.dataset.answer) return true;
+    const key = previewKey(ui, kind);
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+      unsavedPreviews.delete(key);
+      return true;
+    } catch {
+      unsavedPreviews.set(key, value);
+      return false;
+    }
+  }
+
+  function restorePreviews(ui) {
+    for (const kind of Object.keys(ui.previews)) {
+      let value = '';
+      if (owner && ui.field.dataset.answer) {
+        const key = previewKey(ui, kind);
+        try { value = unsavedPreviews.get(key) ?? localStorage.getItem(key) ?? ''; } catch {}
+      }
+      showPreview(ui, kind, value);
+    }
+  }
+
+  function showPreview(ui, kind, value) {
+    const preview = ui.previews[kind];
+    preview.field.value = value;
+    preview.group.hidden = !value.trim();
     refreshButtons(ui);
+    refreshPreviousAnswer(ui);
   }
 
   function joinText(first, second) {
@@ -291,26 +353,31 @@
     return field.maxLength >= 0 && text.length > field.maxLength;
   }
 
-  function insertAnswer(ui, text, message) {
-    ui.field.value = text;
-    ui.field.classList.add('answer-expanded');
-    ui.field.dispatchEvent(new Event('input', {bubbles:true}));
-    if (!ui.field.dataset.answer || cloudLocalSaved) note(ui, message);
-    ui.field.focus({preventScroll:true});
-    ui.field.scrollIntoView({block:'nearest'});
-  }
-
-  function takeTranscript(ui) {
-    const text = ui.preview.value.trim();
+  function takeTranscript(ui, kind) {
+    const preview = ui.previews[kind].field;
+    const text = preview.value.trim();
     if (!text || active?.ui === ui) return;
-    const value = joinText(ui.field.value, text);
+    const original = ui.field.value;
+    const value = joinText(original, text);
     if (exceedsAnswerLimit(ui.field, value)) {
       note(ui, 'Die Antwort wäre zu lang. Kürze den Text in der Vorschau.');
-      ui.preview.focus();
+      preview.focus();
       return;
     }
-    setTranscript(ui, '');
-    insertAnswer(ui, value, 'Text in die Antwort übernommen.');
+    ui.field.value = value;
+    ui.field.dispatchEvent(new Event('input', {bubbles:true}));
+    if (ui.field.dataset.answer && !cloudLocalSaved) {
+      ui.field.value = original;
+      ui.field.dispatchEvent(new Event('input', {bubbles:true}));
+      note(ui, 'Die Antwort konnte nicht gespeichert werden. Der Text bleibt in der Vorschau.');
+      return;
+    }
+    const cleared = savePreview(ui, kind, '');
+    showPreview(ui, kind, '');
+    ui.field.classList.add('answer-expanded');
+    note(ui, cleared ? 'Text in die Antwort übernommen.' : 'Text übernommen. Die gespeicherte Vorschau konnte nicht entfernt werden.');
+    ui.field.focus({preventScroll:true});
+    ui.field.scrollIntoView({block:'nearest'});
   }
 
   function closeTranscriptionWorker() {
@@ -341,6 +408,10 @@
   function receiveTranscription(job, data) {
     if (transcription !== job) return;
     const {ui} = job;
+    if (data.status === 'loading') {
+      note(ui, 'Sprachdateien werden geladen … Beim ersten Mal sind es rund 66 MB.');
+      return;
+    }
     if (data.status === 'running') {
       note(ui, 'Die gesamte Aufnahme wird in Text umgewandelt …');
       return;
@@ -356,17 +427,26 @@
     const text = data.text.trim();
     if (!text) {
       note(ui, 'In dieser Aufnahme wurde keine Sprache erkannt.');
-    } else if (ui.field.value.trim() || ui.preview.value.trim() || exceedsAnswerLimit(ui.field, text)) {
-      setTranscript(ui, joinText(ui.preview.value, text));
-      note(ui, 'Der Text steht in der Vorschau. Du kannst ihn bearbeiten und mit „Übernehmen“ zur Antwort hinzufügen.');
-      ui.preview.scrollIntoView({block:'nearest'});
     } else {
-      insertAnswer(ui, text, 'Aufnahme als Text eingefügt. Du kannst die Antwort jetzt bearbeiten.');
+      const saved = savePreview(ui, 'recording', text);
+      showPreview(ui, 'recording', text);
+      note(ui, saved ? 'Aufnahme umgewandelt. Prüfe den Text und tippe auf „Übernehmen“.'
+        : 'Aufnahme umgewandelt. Die Textvorschau konnte nicht auf diesem Gerät gespeichert werden.');
+      ui.previews.recording.group.scrollIntoView({block:'nearest'});
     }
   }
 
   async function transcribeAudio(ui) {
-    if (!owner || !ui.playbackBlob || ui.audioBusy || active || !canTranscribe) return;
+    if (transcription?.ui === ui) {
+      cancelTranscription();
+      note(ui, 'Umwandlung abgebrochen.');
+      return;
+    }
+    if (!owner || !ui.hasAudio || ui.audioBusy || !canTranscribe) return;
+    if (active) {
+      note(ui, 'Beende zuerst die laufende Aufnahme oder das Diktat.');
+      return;
+    }
     if (transcription) {
       note(ui, 'Eine andere Aufnahme wird gerade in Text umgewandelt.');
       return;
@@ -376,10 +456,17 @@
     ui.audioBusy = true;
     ui.player.pause();
     refreshButtons(ui);
-    note(ui, 'Aufnahme wird vorbereitet. Beim ersten Mal werden Sprachdateien geladen …');
+    note(ui, 'Aufnahme wird vorbereitet …');
     try {
+      const blob = await loadRecording(ui);
+      if (transcription !== job || !ui.field.isConnected) return;
+      if (!blob) {
+        finishTranscription(job);
+        return;
+      }
+      note(ui, 'Aufnahme wird für die Spracherkennung vorbereitet …');
       const decoder = new OfflineAudio(1, 1, 16000);
-      const audio = await decoder.decodeAudioData(await ui.playbackBlob.arrayBuffer());
+      const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
       if (transcription !== job || !ui.field.isConnected) return;
       const samples = audio.getChannelData(0).slice();
       for (let channel = 1; channel < audio.numberOfChannels; channel++) {
@@ -389,7 +476,7 @@
       if (audio.numberOfChannels > 1) {
         for (let i = 0; i < samples.length; i++) samples[i] /= audio.numberOfChannels;
       }
-      if (!transcriptionWorker) transcriptionWorker = new Worker('./transcription-worker.js?v=1', {type:'module'});
+      if (!transcriptionWorker) transcriptionWorker = new Worker('./transcription-worker.js?v=2', {type:'module'});
       transcriptionWorker.onmessage = event => receiveTranscription(job, event.data);
       transcriptionWorker.onerror = () => transcriptionFailed(job, 'Die Spracherkennung konnte nicht gestartet werden. Prüfe die Internetverbindung und versuche es erneut.');
       transcriptionWorker.postMessage(samples, [samples.buffer]);
@@ -401,22 +488,59 @@
   function finishDictation(capture) {
     const {ui} = capture;
     const text = joinText(capture.text, recognitionText(capture));
+    if (capture.discard || capture.session !== generation) {
+      releaseCapture(capture);
+      return;
+    }
+    checkpointDictation(capture);
     releaseCapture(capture);
-    if (capture.discard || capture.session !== generation || !ui.field.isConnected) return;
-    if (!text) {
-      note(ui, capture.speechError ? microphoneError(capture.speechError) : 'Es wurde kein Text erkannt. Tippe auf „Diktieren“, um es erneut zu versuchen.');
-      return;
-    }
+    if (!ui.field.isConnected) return;
     if (ui.search) {
-      ui.field.value = text;
-      ui.field.dispatchEvent(new Event('input', {bubbles:true}));
-      note(ui, 'Diktat in die Suche eingefügt.');
+      if (text) {
+        ui.field.value = text;
+        ui.field.dispatchEvent(new Event('input', {bubbles:true}));
+        note(ui, 'Diktat in die Suche eingefügt.');
+      } else {
+        note(ui, microphoneError(capture.speechError || 'no-speech'));
+      }
       return;
     }
-    setTranscript(ui, joinText(ui.preview.value, text));
-    note(ui, capture.speechError && capture.speechError !== 'no-speech'
-      ? 'Das Diktat wurde unterbrochen. Der bisher erkannte Text steht in der Vorschau.'
-      : 'Tippe auf „Übernehmen“, um den diktierten Text zur Antwort hinzuzufügen.');
+    if (capture.checkpoint) showPreview(ui, 'dictation', capture.checkpoint);
+    const error = capture.speechError;
+    const interrupted = !capture.ending || !text || Boolean(error && error !== 'no-speech');
+    if (interrupted) {
+      const blocked = micPolicy?.allowsFeature('microphone') === false ||
+        ['not-allowed', 'NotAllowedError', 'SecurityError', 'audio-capture', 'NotReadableError', 'NotFoundError'].includes(error);
+      ui.retryDictation = !blocked && !['service-not-allowed', 'language-not-supported'].includes(error);
+      refreshButtons(ui);
+      const message = microphoneError(error || 'no-speech');
+      const retained = capture.checkpoint ? ' Der bisher erkannte Text steht in der Vorschau.' : '';
+      const retry = ui.retryDictation ? ' Tippe auf „Weiter diktieren“, um fortzufahren.' : '';
+      const fallback = canRecord && !blocked ? ' Du kannst auch „Aufnehmen“ wählen.' : '';
+      note(ui, message + retained + retry + fallback);
+    } else {
+      note(ui, 'Tippe auf „Übernehmen“, um den diktierten Text zur Antwort hinzuzufügen.');
+    }
+    if (capture.previewSaved === false) {
+      note(ui, ui.status.textContent + ' Die Vorschau konnte nicht auf diesem Gerät gespeichert werden.');
+    }
+  }
+
+  function checkpointDictation(capture) {
+    if (capture.ui.search || capture.discard || capture.session !== generation) return;
+    const spoken = joinText(capture.text, recognitionText(capture));
+    if (!spoken) return;
+    const value = joinText(capture.previewBase, spoken);
+    if (capture.checkpoint === value) return;
+    capture.checkpoint = value;
+    // A mobile browser can rebuild or close the view before the recognizer finishes.
+    capture.previewSaved = savePreview(capture.ui, 'dictation', value);
+  }
+
+  function closeDictation(capture) {
+    capture.ending = true;
+    finishDictation(capture);
+    capture.recognition?.abort();
   }
 
   function recognitionText(capture) {
@@ -465,6 +589,7 @@
         }
         capture.segment = final.join(' ').trim();
         capture.interim = interim.join(' ').trim();
+        checkpointDictation(capture);
         if (capture.ui.live) {
           capture.ui.live.textContent = joinText(capture.text, recognitionText(capture));
           capture.ui.live.hidden = !capture.ui.live.textContent;
@@ -514,8 +639,7 @@
       try {
         capture.stopNotice = setTimeout(() => {
           if (active !== capture) return;
-          finishDictation(capture);
-          capture.recognition.abort();
+          closeDictation(capture);
         }, 2500);
         capture.recognition.stop();
       } catch {
@@ -645,7 +769,7 @@
       return;
     }
     if (!window.isSecureContext && typeof window.isSecureContext === 'boolean') {
-      note(ui, 'Die Sprachfunktion erfordert eine sichere Verbindung. Öffne die HTTPS-Seite in Chrome.');
+      note(ui, 'Die Sprachfunktion benötigt eine sichere Verbindung. Öffne PflegeFokus über HTTPS oder tippe deine Antwort.');
       return;
     }
     if (micPolicy?.allowsFeature('microphone') === false) {
@@ -655,7 +779,11 @@
     const record = mode === 'record';
     if (record && ui.hasAudio && !confirm('Die gespeicherte Aufnahme ersetzen?')) return;
     fields.forEach(other => other.player.pause());
-    const capture = {ui, mode, user: owner, session: generation, text: '', segment: '', interim: '', emptyAttempts: 0};
+    const capture = {
+      ui, mode, user: owner, session: generation, text: '', segment: '', interim: '', emptyAttempts: 0,
+      previewBase: ui.previews?.dictation.field.value ?? ''
+    };
+    if (!record) ui.retryDictation = false;
     active = capture;
     refreshButtons(ui);
     note(ui, record ? 'Mikrofonzugriff wird angefragt …' : 'Spracherkennung wird gestartet …');
@@ -684,6 +812,12 @@
       '</svg><span>'+label+'</span></button>';
   }
 
+  function previewEditor(kind, label) {
+    return '<div class="answer-transcript" data-preview="'+kind+'" role="group" aria-label="'+label+'" hidden>'+
+      '<label>'+label+'<textarea rows="3"></textarea></label>'+
+      voiceButton('accept', 'Übernehmen', 'answer-accept')+'</div>';
+  }
+
   function configure(field) {
     const search = field.matches('input[type="search"]');
     const key = field.dataset.answer || field.dataset.voiceReply;
@@ -698,19 +832,19 @@
         voiceButton('record', 'Aufnehmen')+dictate+'</div>'+
         '<details class="answer-note"><summary aria-label="Mikrofonhilfe" title="Mikrofonhilfe"><span aria-hidden="true">?</span></summary>'+
         '<div class="answer-help"><strong>Mikrofon und Audio</strong>'+
-        '<p>Aufnahmen werden nach dem Beenden gespeichert und sind bis zu zehn Minuten lang. Nach „Anhören“ wandelt „In Text“ die Aufnahme auf diesem Gerät um. Beim ersten Mal lädt der Browser Sprachdateien (rund 66 MB).</p>'+
-        '<p>„Diktieren“ erkennt Sprache live. Mit „Übernehmen“ fügst du die bearbeitete Vorschau zur Antwort hinzu. Der Browser kann für das Diktat einen externen Dienst verwenden. Nutze fiktive Angaben.</p>'+
-        (!canTranscribe ? '<p>„In Text“ ist in diesem Browser nicht verfügbar.</p>' : '')+
+        '<p>Aufnahmen werden nach dem Beenden gespeichert und sind bis zu zehn Minuten lang. „In Text umwandeln“ erstellt eine bearbeitbare Vorschau auf diesem Gerät. Beim ersten Mal lädt der Browser Sprachdateien (rund 66 MB).</p>'+
+        '<p>„Diktieren“ erkennt Sprache live. Mit „Übernehmen“ fügst du den Text zur Antwort hinzu. Der Browser kann für das Diktat einen externen Dienst verwenden. Nutze fiktive Angaben.</p>'+
+        (!canTranscribe ? '<p>Die Umwandlung von Aufnahmen in Text ist in diesem Browser nicht verfügbar.</p>' : '')+
         (field.dataset.voiceReply ? '<p>Beim Veröffentlichen wird der Text aus dem Antwortfeld gesendet.</p>' : '')+'</div></details></div>'+
       '<div class="answer-capture" hidden><span class="answer-clock" aria-hidden="true">0:00</span>'+voiceButton('pause', 'Pausieren')+'</div>'+
-      '<div class="answer-media" hidden>'+voiceButton('play', 'Anhören')+
-        '<audio controls preload="none" hidden aria-label="Deine Sprachaufnahme"></audio>'+
-        '<div class="answer-media-actions">'+voiceButton('convert', 'In Text', 'answer-convert')+
+       '<div class="answer-media" hidden><audio controls preload="none" hidden aria-label="Deine Sprachaufnahme"></audio>'+
+         '<div class="answer-media-actions">'+voiceButton('play', 'Anhören')+
+         voiceButton('convert', 'In Text umwandeln', 'answer-convert')+
         voiceButton('remove', 'Löschen', 'answer-remove')+'</div></div>'+
-      status+'<p class="answer-live" hidden></p>'+
-      '<div class="answer-transcript" hidden><label>Textvorschau<textarea rows="3" aria-label="Textvorschau"></textarea></label>'+
-        voiceButton('accept', 'Übernehmen', 'answer-accept')+'</div>';
-    for (const button of tools.querySelectorAll('[data-voice]')) ui[button.dataset.voice] = button;
+       status+'<p class="answer-live" hidden></p>'+
+       previewEditor('dictation', 'Textvorschau Diktat')+
+       previewEditor('recording', 'Textvorschau Aufnahme');
+    for (const button of tools.querySelectorAll('[data-voice]:not([data-voice="accept"])')) ui[button.dataset.voice] = button;
     ui.status = tools.querySelector('[role="status"]');
     ui.dictate.onclick = () => startCapture(ui, 'dictate');
     field.dataset.answerReady = 'true';
@@ -726,9 +860,18 @@
     ui.captureBar = tools.querySelector('.answer-capture');
     ui.clock = tools.querySelector('.answer-clock');
     ui.live = tools.querySelector('.answer-live');
-    ui.transcript = tools.querySelector('.answer-transcript');
-    ui.preview = ui.transcript.querySelector('textarea');
-    ui.preview.oninput = () => refreshButtons(ui);
+    ui.previews = {};
+    for (const group of tools.querySelectorAll('[data-preview]')) {
+      const kind = group.dataset.preview;
+      const preview = group.querySelector('textarea');
+      const accept = group.querySelector('[data-voice="accept"]');
+      ui.previews[kind] = {group, field: preview, accept};
+      preview.oninput = () => {
+        if (!savePreview(ui, kind, preview.value)) note(ui, 'Die Vorschau konnte nicht auf diesem Gerät gespeichert werden.');
+        refreshButtons(ui);
+      };
+      accept.onclick = () => takeTranscript(ui, kind);
+    }
     if (field.dataset.answer) {
       const draft = state.answerDrafts?.[key];
       if (draft) field.value = draft.text;
@@ -738,7 +881,6 @@
     ui.record.onclick = () => startCapture(ui, 'record');
     ui.pause.onclick = () => pauseRecording(ui);
     ui.play.onclick = () => playAudio(ui);
-    ui.accept.onclick = () => takeTranscript(ui);
     ui.convert.onclick = () => transcribeAudio(ui);
     ui.remove.onclick = async () => {
       if (!owner || active?.ui === ui || !confirm('Diese Sprachaufnahme löschen?')) return;
@@ -757,6 +899,7 @@
     else if (!canRecord) note(ui, 'Aufnehmen ist in diesem Browser nicht verfügbar.');
     else if (!Speech) note(ui, 'Diktieren ist in diesem Browser nicht verfügbar.');
     fields.set(key, ui);
+    restorePreviews(ui);
     refreshAudio(ui);
   }
 
@@ -767,7 +910,10 @@
         fields.delete(key);
       }
     }
-    if (active && !active.ui.field.isConnected) stopCapture();
+    if (active && !active.ui.field.isConnected) {
+      if (active.mode === 'dictate') closeDictation(active);
+      else stopCapture();
+    }
     if (transcription && !transcription.ui.field.isConnected) cancelTranscription();
     if (!owner) return;
     content.querySelectorAll(answerSelector+', input[type="search"]').forEach(configure);
@@ -788,7 +934,9 @@
   }).observe(content, {childList:true, subtree:true});
   window.addEventListener('online', syncAudio);
   window.addEventListener('pagehide', () => {
-    stopCapture();
+    if (active?.mode === 'dictate') closeDictation(active);
+    else stopCapture();
+    if (transcription) note(transcription.ui, 'Umwandlung unterbrochen. Du kannst sie erneut starten.');
     cancelTranscription();
     closeTranscriptionWorker();
   });
