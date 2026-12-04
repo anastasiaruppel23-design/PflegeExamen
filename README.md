@@ -42,3 +42,7 @@ Die Anwendung ist als Progressive Web App aufgebaut und wird über GitHub Pages 
 
 Die App enthält lokale Lernstands- und Exportfunktionen. Die genutzten Konto- und Synchronisierungsfunktionen hängen von der aktuellen App-Konfiguration ab.
 
+
+## Lernen ohne Konto
+
+Lernstoff und Übungen sind ohne Anmeldung zugänglich. Im Gastmodus bleiben Antworten, Lernstand und Tonaufnahmen nur im Arbeitsspeicher der geöffneten Seite. Für dauerhaftes Speichern und das Forum ist ein Konto nötig. Bei der Registrierung kann der Gast-Lernstand ohne Tonaufnahmen in ein neues, leeres Konto übernommen werden, solange dieselbe Seite geöffnet bleibt. Ein vorhandener Konto-Lernstand wird dabei nicht durch Gastdaten ersetzt.

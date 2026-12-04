@@ -1,6 +1,7 @@
 /* Shared drafting and microphone controls for learning answers. */
 (function () {
   const bucket = 'learning-recordings';
+  const guestOwner = Symbol('Gastaufnahme');
   const maxRecordingMs = 10 * 60 * 1000;
   const content = document.querySelector('#content');
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -68,6 +69,18 @@
   }
 
   async function updateLocalAudio(record) {
+    if (record.user === guestOwner) {
+      if (owner !== guestOwner) return;
+      if (record.blob) localAudio.set(record.key, record);
+      else localAudio.delete(record.key);
+      const ui = fields.get(record.key);
+      if (ui) {
+        detachPlayback(ui);
+        refreshAudio(ui);
+        note(ui, record.blob ? 'Aufnahme ist nur in dieser geöffneten Seite verfügbar.' : 'Aufnahme gelöscht.');
+      }
+      return;
+    }
     await audioTransaction('readwrite', store => store.put(record));
     if (owner !== record.user) return;
     localAudio.set(record.key, record);
@@ -98,6 +111,7 @@
   }
 
   async function setOwner(user) {
+    user ??= guestOwner;
     if (owner === user) return;
     if (active) active.discard = true;
     stopCapture();
@@ -114,8 +128,8 @@
       setTranscript(ui, '');
       refreshAudio(ui);
     });
-    if (!user) return;
     scan();
+    if (user === guestOwner) return;
     try {
       const records = await audioTransaction('readonly', store => store.index('user').getAll(user));
       if (session !== generation) return;
@@ -128,7 +142,7 @@
   }
 
   async function syncAudio() {
-    if (!owner || !cloudClient || !navigator.onLine) return;
+    if (!owner || owner === guestOwner || !cloudClient || !navigator.onLine) return;
     if (audioSync) {syncAgain = true; return;}
     const session = generation;
     const user = owner;
@@ -181,13 +195,12 @@
       return;
     }
     const session = generation;
-    const path = owner+'/'+ui.key+'.audio';
     const local = localAudio.get(ui.key);
     let blob = local?.blob;
     if (navigator.onLine && remoteAudio.has(ui.key) && !local?.pending) {
       note(ui, 'Aufnahme wird geladen …');
       try {
-        const result = await cloudClient.storage.from(bucket).download(path);
+        const result = await cloudClient.storage.from(bucket).download(owner+'/'+ui.key+'.audio');
         if (!result.error) blob = result.data;
         else if (Number(result.error.statusCode) === 404) {
           if (generation !== session || localAudio.get(ui.key) !== local) return;
@@ -218,11 +231,12 @@
   }
 
   function saveDraft(ui) {
-    if (!owner || owner !== cloudUser?.id) return;
+    if (!owner || (owner !== guestOwner && owner !== cloudUser?.id)) return;
     (state.answerDrafts ??= {})[ui.key] = {text: ui.field.value, updated: Date.now()};
     state.lastAnswer = {key: ui.key, tab};
     save();
-    note(ui, cloudLocalSaved ? 'Auf diesem Gerät gespeichert.' : 'Lokales Speichern fehlgeschlagen.');
+    if (owner === guestOwner) note(ui, 'Gastmodus: Antwort bleibt nur in dieser geöffneten Seite.');
+    else note(ui, cloudLocalSaved ? 'Auf diesem Gerät gespeichert.' : 'Lokales Speichern fehlgeschlagen.');
   }
 
   function microphoneError(error) {
@@ -698,7 +712,7 @@
         voiceButton('record', 'Aufnehmen')+dictate+'</div>'+
         '<details class="answer-note"><summary aria-label="Mikrofonhilfe" title="Mikrofonhilfe"><span aria-hidden="true">?</span></summary>'+
         '<div class="answer-help"><strong>Mikrofon und Audio</strong>'+
-        '<p>Aufnahmen werden nach dem Beenden gespeichert und sind bis zu zehn Minuten lang. Nach „Anhören“ wandelt „In Text“ die Aufnahme auf diesem Gerät um. Beim ersten Mal lädt der Browser Sprachdateien (rund 66 MB).</p>'+
+        '<p>Aufnahmen sind bis zu zehn Minuten lang. Im Gastmodus bleiben sie nur in dieser geöffneten Seite. Nach „Anhören“ wandelt „In Text“ die Aufnahme auf diesem Gerät um. Beim ersten Mal lädt der Browser Sprachdateien (rund 66 MB).</p>'+
         '<p>„Diktieren“ erkennt Sprache live. Mit „Übernehmen“ fügst du die bearbeitete Vorschau zur Antwort hinzu. Der Browser kann für das Diktat einen externen Dienst verwenden. Nutze fiktive Angaben.</p>'+
         (!canTranscribe ? '<p>„In Text“ ist in diesem Browser nicht verfügbar.</p>' : '')+
         (field.dataset.voiceReply ? '<p>Beim Veröffentlichen wird der Text aus dem Antwortfeld gesendet.</p>' : '')+'</div></details></div>'+
@@ -783,6 +797,7 @@
   }
 
   window.voiceAnswers = {setOwner, refreshDrafts, syncAudio, stopCapture};
+  setOwner(null);
   new MutationObserver(records => {
     if (records.some(record => record.addedNodes.length || record.removedNodes.length)) scan();
   }).observe(content, {childList:true, subtree:true});

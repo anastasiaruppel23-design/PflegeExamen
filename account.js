@@ -10,6 +10,8 @@ let progressVersion = 0;
 let progressTask = null;
 let progressLoading = null;
 let cloudStatus = '';
+let pendingGuestProgress = null;
+let accountHasLocalProgress = false;
 
 function studyProgressDefaults(value = {}) {
   return {
@@ -36,6 +38,10 @@ function switchProgressOwner(user) {
       }
     }
   } catch {}
+  accountHasLocalProgress = Boolean(snapshot?.pending || snapshot?.data && Object.entries(snapshot.data).some(([key,value]) => {
+    if (['lastStudyTab','activeExamIndex','activeOralKey'].includes(key)) return false;
+    return typeof value === 'object' && value !== null ? Object.keys(value).length > 0 : Boolean(value);
+  }));
   progressOwner = user;
   progressVersion++;
   progressDirty = Boolean(snapshot?.pending);
@@ -127,6 +133,7 @@ function updateCloudSession(event, session) {
   const previousUser = cloudUser?.id;
   cloudUser = session?.user ?? null;
   if (previousUser !== cloudUser?.id || event === 'INITIAL_SESSION') {
+    if (previousUser) pendingGuestProgress = null;
     switchProgressOwner(cloudUser?.id ?? null);
     window.voiceAnswers?.setOwner(cloudUser?.id ?? null);
   }
@@ -240,6 +247,9 @@ async function submitAccount(event) {
   const fields = form.querySelector('fieldset');
   const mode = accountMode;
   const email = $('#accountEmail').value.trim();
+  if (mode === 'register' && !cloudUser) {
+    pendingGuestProgress = {email: email.toLowerCase(), data: JSON.parse(JSON.stringify(state))};
+  }
   const password = $('#accountPassword')?.value;
   const redirectTo = new URL('./', location.href).href;
   accountEmail = email;
@@ -572,7 +582,7 @@ function renderAccount() {
   const isRegistration = accountMode === 'register';
   const needsPassword = isRegistration || accountMode === 'login';
   content.innerHTML = `<div class="panel account-panel"><h1>${title}</h1>
-    ${isRegistration ? '<p>Erstelle ein Konto, um Lernstoff, Lernkarten, Quiz und Prüfungstraining zu öffnen.</p>' : ''}
+    ${isRegistration ? '<p>Lernen und Üben geht ohne Konto. Mit einem Konto kannst du deinen Lernstand dauerhaft sichern. Lass diese Seite bis zur Anmeldung geöffnet, wenn du deinen Gast-Lernstand in ein neues Konto übernehmen möchtest. Gast-Audioaufnahmen werden nicht übernommen.</p>' : ''}
     <form onsubmit="submitAccount(event)"><fieldset>
       <label for="accountEmail">E-Mail-Adresse</label>
       <input id="accountEmail" name="email" type="email" autocomplete="email" autocapitalize="none" value="${esc(accountEmail)}" required>
@@ -581,6 +591,7 @@ function renderAccount() {
       <button class="btn primary" type="submit">${submit}</button>
     </fieldset>${notice}</form>
     <div class="account-options">
+      <button type="button" class="text-button" onclick="requestedTab=null;go('themen')">Ohne Konto weiterlernen</button>
       ${accountMode === 'login' ? '<button class="text-button" onclick="openAccount(\'register\')">Konto erstellen</button>' : '<button class="text-button" onclick="openAccount(\'login\')">Zur Anmeldung</button>'}
       ${accountMode !== 'reset' ? '<button class="text-button" onclick="openAccount(\'reset\')">Passwort vergessen?</button>' : ''}
       ${accountMode !== 'resend' ? '<button class="text-button" onclick="openAccount(\'resend\')">Bestätigungsmail erneut senden</button>' : ''}
@@ -665,6 +676,17 @@ async function loadCloudProgress(ask = true) {
       .select('data').eq('user_id', userId).maybeSingle();
     if (error) throw error;
     if (cloudUser?.id !== userId) return;
+
+    const guest = pendingGuestProgress?.email === cloudUser.email?.toLowerCase() ? pendingGuestProgress : null;
+    if (guest) pendingGuestProgress = null;
+    if (!data?.data && guest && !accountHasLocalProgress && !progressDirty && version === progressVersion) {
+      const currentRoute = state.lastStudyTab;
+      state = studyProgressDefaults({...guest.data, ...(currentRoute ? {lastStudyTab: currentRoute} : {})});
+      persistStudyProgress();
+      if (tab !== 'konto') render();
+      window.voiceAnswers?.refreshDrafts();
+      return;
+    }
 
     if (data?.data) {
       if (ask && !confirm('Gespeicherten Cloud-Lernstand auf diesem Gerät laden?')) return;
