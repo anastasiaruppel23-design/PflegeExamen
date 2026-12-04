@@ -188,23 +188,33 @@ async function checkLearningAccess(page) {
   const base = 'http://127.0.0.1:8137';
   await page.goto(base);
   await page.waitForFunction(() => cloudReady);
-  assert.equal(await page.locator('#menuToggle').isVisible(), false);
-  assert.equal(await page.getByRole('button', {name: 'Jetzt lernen', exact: true}).count(), 0);
-  await page.getByRole('button', {name: 'Registrieren', exact: true}).click();
+  assert.equal(await page.locator('#menuToggle').isVisible(), true);
+  await page.getByRole('button', {name: 'Ohne Konto lernen', exact: true}).click();
+  assert.equal(await page.evaluate(() => tab), 'themen');
+  assert.equal(await page.locator('#guestSaveNotice').isVisible(), true);
+  await page.evaluate(() => go('quiz'));
+  await page.locator('#content .option').first().click();
+  await page.getByRole('button', {name: 'Antwort prüfen', exact: true}).click();
+  assert.equal(await page.evaluate(() => state.basicQuiz.answered), true);
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('pflegefokus-progress:'))), false);
+  await page.reload();
+  await page.waitForFunction(() => cloudReady);
+  assert.equal(await page.evaluate(() => state.basicQuiz?.answered ?? false), false);
+
+  await page.goto(base + '/exam-practice.html');
+  await page.getByRole('heading', {name: 'Prüfungsformate üben'}).waitFor();
+  assert.equal(await page.evaluate(() => hasLearningAccess()), false);
+  await page.evaluate(() => { state.done[0] = true; save(); });
+  await page.getByRole('button', {name: 'Mit Konto dauerhaft speichern'}).click();
   await page.locator('#accountEmail').fill('learner@example.test');
   await page.locator('#accountPassword').fill('example-test-password');
   await page.getByRole('button', {name: 'Registrieren', exact: true}).click();
   await page.getByText(/Schau in deinem Postfach/).waitFor();
-  assert.equal(await page.locator('#menuToggle').isVisible(), false);
-
-  await page.goto(base + '/exam-practice.html');
-  await page.getByRole('heading', {name: 'Konto erstellen'}).waitFor();
-  assert.equal(await page.getByRole('heading', {name: 'Prüfungsformate üben'}).count(), 0);
-  await page.getByRole('button', {name: 'Zur Anmeldung'}).click();
-  await page.locator('#accountEmail').fill('learner@example.test');
   await page.locator('#accountPassword').fill('example-test-password');
   await page.getByRole('button', {name: 'Anmelden', exact: true}).click();
   await page.getByRole('heading', {name: 'Prüfungsformate üben'}).waitFor();
+  await page.waitForFunction(() => hasLearningAccess() && state.done[0] === true);
+  assert.equal(await page.locator('#guestSaveNotice').isVisible(), false);
   assert.equal(await page.locator('#menuToggle').isVisible(), true);
 }
 
@@ -719,5 +729,5 @@ await page.evaluate(()=>go('quiz'));assert.equal(await page.locator('.glossary-t
 for(let i=0;i<topicCount;i++){await page.evaluate(i=>openLibraryTopic(i),i);assert.equal(await page.locator('.learning-poster').count(),1);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`overflow ${width} topic ${i}`)}
 await page.evaluate(()=>openLibraryTopic(36));await page.locator('.poster-illustration img').evaluate(img=>img.decode());await page.screenshot({path:path.join(out,`lesson-${width}.png`),fullPage:true});await page.evaluate(()=>openLibraryTopic(1));await page.screenshot({path:path.join(out,`model-${width}.png`),fullPage:true});await page.evaluate(()=>openLibraryTopic(36));await page.getByRole('button',{name:'Transferfrage lösen →',exact:true}).click();await page.getByRole('button',{name:/Hilfe alarmieren/}).click();await page.getByRole('button',{name:'Antwort prüfen',exact:true}).click();assert.equal(await page.locator('.good').count(),1);await page.getByRole('button',{name:'Zum Wissen',exact:true}).click();await page.getByRole('button',{name:'Passenden Pflegefall bearbeiten →',exact:true}).click();await page.locator('#caseDetail').getByText('Lösungsansätze und Begründungen', {exact: true}).click();assert.equal(await page.locator('#caseDetail .poster-box').count(),6);await page.locator('#caseDetail').getByRole('button',{name:'Lernkarte →',exact:true}).click();await page.locator('.illustrated-flash').focus();await page.keyboard.press('Space');assert.equal(await page.locator('.illustrated-flash.answer').count(),1);await page.screenshot({path:path.join(out,`card-${width}.png`),fullPage:true});await page.getByRole('button',{name:'Zusammenhänge verstehen ↗',exact:true}).click();await page.getByRole('button',{name:'✓ Als gelernt markieren',exact:true}).click();assert.equal(await page.evaluate(()=>state.done[36]),true);await page.reload();await page.waitForFunction(()=>hasLearningAccess());assert.equal(await page.evaluate(()=>state.done[36]),true);
 for(const area of ['quiz','kompetenz','faelle','falltraining','pruefung','cockpit','plan','timer','quellen','einstellungen','konto']){await page.evaluate(area=>go(area),area);assert.ok((await page.locator('#content').innerText()).length>30,area)}
-await page.evaluate(async()=>{await navigator.serviceWorker.ready});await page.reload();await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));await context.setOffline(true);await page.reload();await page.waitForFunction(()=>hasLearningAccess());await page.evaluate(()=>openLibraryTopic(36));await page.locator('.poster-illustration img').evaluate(img=>img.decode());await page.getByRole('button',{name:'Fachbegriffe nachschlagen',exact:true}).click();await page.locator('.glossary-entry').first().click();assert.match(await page.locator('#studyGlossaryDialog').innerText(),/Antonovsky/);await page.keyboard.press('Escape');await page.getByRole('button',{name:'Profil und Konto',exact:true}).click();await page.getByRole('button',{name:'Abmelden',exact:true}).click();await page.getByRole('button',{name:'Registrieren',exact:true}).waitFor();assert.equal(await page.locator('#menuToggle').isVisible(),false);assert.deepEqual(errors,[]);console.log(`PASS ${width}px: sign-up, sign-in, sign-out, ${topicCount} lessons, filters, keyboard, persistence and offline art`);await context.close()}}finally{await browser.close()}}
+await page.evaluate(async()=>{await navigator.serviceWorker.ready});await page.reload();await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));await context.setOffline(true);await page.reload();await page.waitForFunction(()=>hasLearningAccess());await page.evaluate(()=>openLibraryTopic(36));await page.locator('.poster-illustration img').evaluate(img=>img.decode());await page.getByRole('button',{name:'Fachbegriffe nachschlagen',exact:true}).click();await page.locator('.glossary-entry').first().click();assert.match(await page.locator('#studyGlossaryDialog').innerText(),/Antonovsky/);await page.keyboard.press('Escape');await page.getByRole('button',{name:'Profil und Konto',exact:true}).click();await page.getByRole('button',{name:'Abmelden',exact:true}).click();await page.getByRole('button',{name:'Registrieren',exact:true}).waitFor();assert.equal(await page.locator('#menuToggle').isVisible(),true);assert.equal(await page.evaluate(()=>hasLearningAccess()),false);assert.deepEqual(errors,[]);console.log(`PASS ${width}px: sign-up, sign-in, sign-out, ${topicCount} lessons, filters, keyboard, persistence and offline art`);await context.close()}}finally{await browser.close()}}
 run().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>server.close());
