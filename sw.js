@@ -1,4 +1,4 @@
-const CACHE = 'pflegefokus-v71-gastlernen';
+const CACHE = 'pflegefokus-v72-patientengalerie';
 const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon.svg',
@@ -6,7 +6,7 @@ const ASSETS = [
   './assets/pflegefokus-willkommen.webp?v=3', './library.css?v=9',
   './disease-library.js?v=3', './library.js?v=15', './assets/atmung-schema.svg',
   './assets/haut-schema.svg', './glossary.js?v=12', './exam-practice.html',
-  './practical-training.css?v=1', './practical-training.js?v=4', './model-application.js?v=3', './oral-guided.js?v=2', './exam-practice.js?v=19', './written-settings.js?v=1', './learning-upgrade.js?v=12', './anatomy-depth.js?v=1', './learning-expansion.js?v=10', './curriculum.js?v=2',
+  './practical-training.css?v=2', './practical-training.js?v=5', './model-application.js?v=3', './oral-guided.js?v=2', './exam-practice.js?v=19', './written-settings.js?v=1', './learning-upgrade.js?v=12', './anatomy-depth.js?v=1', './learning-expansion.js?v=10', './curriculum.js?v=2',
   './visual-library.js?v=26', './visual-library.css?v=13',
   './study-layout.css?v=12', './forum.css?v=3', './forum.js?v=4', './study-icons.js', './practice-decisions.js', './emergency-decisions.js', './advanced-training.js?v=2', './exam-answers.js?v=2', './voice-answers.js?v=8', './transcription-worker.js?v=1',
   './assets/setting-avatare.webp', './assets/setting-avatare-ergaenzung.webp', './assets/anastasia-pflege-illustration.svg', './assets/heart-study.webp',
