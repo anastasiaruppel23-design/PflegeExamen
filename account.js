@@ -170,7 +170,9 @@ function updateCloudSession(event, session) {
 function enterLearning(askAboutProgress) {
   const savedTab = state.lastStudyTab;
   const knownRoute = menuGroups.some(([, , items]) => items.some(([id]) => id === savedTab));
-  const next = requestedTab || (knownRoute ? savedTab : 'start');
+  const oralSprint = window.oralSprintInitialRoute && tab === 'muendlich';
+  window.oralSprintInitialRoute = false;
+  const next = requestedTab || (oralSprint ? 'muendlich' : knownRoute ? savedTab : 'start');
   requestedTab = null;
   accountNotice = '';
   accountError = false;
@@ -189,7 +191,9 @@ function enterLearning(askAboutProgress) {
   }
 
   refreshCloudProgress(askAboutProgress);
-  if (savedTab === next) {
+  if (oralSprint && next === 'muendlich') {
+    requestAnimationFrame(() => { if (tab === 'muendlich') focusOralSprint(); });
+  } else if (savedTab === next) {
     if (next === 'falltraining' && Number.isInteger(state.activeShortCase)) showExamCase(state.activeShortCase);
     if (next === 'faelle' && Number.isInteger(state.activeFullCase)) showCase(state.activeFullCase);
     if (next === 'faelle' && Number.isInteger(state.activeLinkedCase)) openStudyCase(state.activeLinkedCase);
