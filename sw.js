@@ -1,4 +1,4 @@
-const CACHE = 'pflegefokus-v72-patientengalerie';
+const CACHE = 'pflegefokus-v73-muendlich-direkteinstieg';
 const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon.svg',
