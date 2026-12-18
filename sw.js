@@ -2,7 +2,7 @@ const CACHE = 'pflegefokus-v73-muendlich-direkteinstieg';
 const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon.svg',
-  './cloud-config.js', './account.js?v=9', './design.css?v=12',
+  './cloud-config.js', './account.js?v=10', './design.css?v=12',
   './assets/pflegefokus-willkommen.webp?v=3', './library.css?v=9',
   './disease-library.js?v=3', './library.js?v=15', './assets/atmung-schema.svg',
   './assets/haut-schema.svg', './glossary.js?v=12', './exam-practice.html',
