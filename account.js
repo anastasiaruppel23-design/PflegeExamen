@@ -563,6 +563,7 @@ function renderAccount() {
         <p id="profileNotice" class="muted" role="status"></p>
       </section>
       <section id="forumIdentity" class="profile-editor forum-identity" aria-labelledby="forumIdentityTitle"></section>
+      <section id="ownerLearningOverview" class="profile-editor" aria-labelledby="ownerLearningTitle" hidden></section>
       <h2 class="account-progress-heading">Dein Lernstand</h2>
       <p id="cloudStatus" class="muted" role="status">${esc(cloudStatus || 'Dein Lernstand wird automatisch gespeichert und mit deinem Konto synchronisiert.')}</p>
       <div class="flex">
@@ -573,6 +574,7 @@ function renderAccount() {
       <p class="muted">Auf gemeinsam genutzten Geräten kann der lokale Lernstand nach der Abmeldung im Browser verbleiben.</p></div>`;
     bindProfileEditor();
     window.mountForumProfile?.(document.querySelector('#forumIdentity'));
+    window.learningActivity?.mountOwnerOverview(document.querySelector('#ownerLearningOverview'));
     return;
   }
 
