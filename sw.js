@@ -1,8 +1,8 @@
-const CACHE = 'pflegefokus-v74-owner-activity';
+const CACHE = 'pflegefokus-v75-activity-all-time';
 const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './icon.svg',
-  './cloud-config.js', './account.js?v=11', './learning-activity.js?v=1', './design.css?v=12',
+  './cloud-config.js', './account.js?v=11', './learning-activity.js?v=2', './design.css?v=12',
   './assets/pflegefokus-willkommen.webp?v=3', './library.css?v=9',
   './disease-library.js?v=3', './library.js?v=15', './assets/atmung-schema.svg',
   './assets/haut-schema.svg', './glossary.js?v=12', './exam-practice.html',
