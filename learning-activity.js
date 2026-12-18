@@ -25,8 +25,8 @@
       section.innerHTML = `<h2 id="ownerLearningTitle">Lernaktivität · nur für dich</h2>
         <p>Übungen, nicht Personen. Gezählt wird erst seit Einführung dieser Übersicht.</p>
         <div class="grid">
-          ${[7, 30].map(days => `<div class="card">
-            <h3>Letzte ${days} Tage</h3>
+          ${[['all','Seit Beginn der Erfassung'], [7,'Letzte 7 Tage'], [30,'Letzte 30 Tage']].map(([days, label]) => `<div class="card">
+            <h3>${label}</h3>
             <p><strong>Mündliche 90-Sekunden-Übung</strong><br>${count('oral_start_'+days)} gestartet · ${count('oral_finish_'+days)} Timer abgelaufen</p>
             <p><strong>Basisquiz</strong><br>${count('quiz_start_'+days)} gestartet · ${count('quiz_finish_'+days)} abgeschlossen</p>
           </div>`).join('')}
