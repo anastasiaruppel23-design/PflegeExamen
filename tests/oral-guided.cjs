@@ -6,7 +6,9 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 let now = 0;
 let nextId = 0;
 const pending = new Map();
+const actions = [];
 const context = vm.createContext({
+ window: {learningActivity: {record: action => actions.push(action)}},
  document: {addEventListener() {}},
  esc: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
  Date: {now: () => now},
@@ -89,4 +91,5 @@ start.fire('click');
 context.section.isConnected = false;
 tickAt(91000);
 assert.equal(pending.size, 0);
+assert.deepEqual(actions, ['oral_start', 'oral_finish', 'oral_start', 'oral_start']);
 console.log('PASS: three oral cases, classification feedback, model comparison and countdown lifecycle');

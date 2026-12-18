@@ -106,6 +106,7 @@ function guidedOralHtml(key) {
    <strong role="timer" aria-label="Verbleibende Sprechzeit" data-speaking-clock>1:30</strong>
   </div>
   <p role="status" data-speaking-status></p>
+  <p class="muted">Online zählen wir Timerstarts und abgelaufene Timer nur als Gesamtsumme, ohne Kontozuordnung oder Antworten.</p>
   ${answerField(`guided-oral-${key}-speaking`, `guided-oral-${key}-speaking-prompt`)}
   <details><summary>Nachfrage der Prüferin öffnen</summary>
    <p id="guided-oral-${key}-followup-prompt">${esc(exercise.followup)}</p>
@@ -162,12 +163,16 @@ function bindOralSpeakingTimer(section) {
   start.disabled = true;
   stop.disabled = false;
   status.textContent = 'Die Sprechzeit läuft.';
+  window.learningActivity?.record('oral_start');
   const deadline = Date.now() + 90000;
   function tick() {
    if (!section.isConnected) return;
    const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
    clock.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-   if (seconds === 0) finish('Zeit vorbei. Öffne die Nachfrage und prüfe anschließend deine Antwort.');
+   if (seconds === 0) {
+    window.learningActivity?.record('oral_finish');
+    finish('Zeit vorbei. Öffne die Nachfrage und prüfe anschließend deine Antwort.');
+   }
    else timeout = setTimeout(tick, 250);
   }
   tick();
